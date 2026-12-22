@@ -147,7 +147,7 @@ fun BoxScope.AiControls(
                 Possible(
                     mode = camera.mode,
                     front = camera.lens?.front == true,
-                    hasTwo = camera.lenses.any { !it.front && it.ratio >= 1.9f },
+                    hasTwo = camera.lenses.any { !it.front && it.isTwo },
                     hasWide = camera.lenses.any { !it.front && it.ratio < 0.9f },
                     raw = camera.rawAvailable && !camera.raw,
                 ),

@@ -49,6 +49,9 @@ class ModelsViewModel(application: Application) : AndroidViewModel(application) 
     private val _state = MutableStateFlow(ModelsState())
     val state = _state.asStateFlow()
 
+    /** Where the unfinished files stood when last looked at. */
+    private var progress: Map<String, Progress> = emptyMap()
+
     /** Keeps the screen current while it is shown. */
     suspend fun watch() {
         while (kotlin.coroutines.coroutineContext.isActive) {
@@ -58,15 +61,20 @@ class ModelsViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private suspend fun refresh() {
-        val progress = mutableMapOf<String, Progress>()
-        try {
-            downloads.update { file, value ->
-                progress[file.name] = value
-                if (value.verifying) publish(progress)
+        // While a file is being checked in the background, show what is known rather than wait.
+        if (downloads.checking == null) {
+            val seen = mutableMapOf<String, Progress>()
+            try {
+                downloads.update { file, value ->
+                    seen[file.name] = value
+                    if (value.verifying) publish(seen)
+                }
+            } catch (e: IOException) {
+                report(e.message ?: "The download failed", e)
             }
-        } catch (e: IOException) {
-            report(e.message ?: "The download failed", e)
+            progress = seen
         }
+        downloads.takeFailure()?.let { message -> _state.update { it.copy(message = message) } }
         publish(progress)
     }
 
@@ -78,7 +86,7 @@ class ModelsViewModel(application: Application) : AndroidViewModel(application) 
                 installed = files.installed(pack),
                 downloading = downloads.pending(pack),
                 downloaded = done,
-                verifying = pack.files.any { progress[it.name]?.verifying == true },
+                verifying = pack.files.any { progress[it.name]?.verifying == true || it == downloads.checking },
                 waiting = pack.files.any { progress[it.name]?.waiting == true },
             )
         }

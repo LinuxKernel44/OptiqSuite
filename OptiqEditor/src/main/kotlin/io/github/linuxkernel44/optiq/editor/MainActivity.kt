@@ -9,6 +9,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
 import io.github.linuxkernel44.optiq.common.SuiteLink
+import io.github.linuxkernel44.optiq.editor.ai.ModelDownloads
+import io.github.linuxkernel44.optiq.editor.ai.ModelJob
 import io.github.linuxkernel44.optiq.editor.ui.Document
 import io.github.linuxkernel44.optiq.editor.ui.EditorApp
 import io.github.linuxkernel44.optiq.ui.OptiqTheme
@@ -19,6 +21,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val transparent = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = transparent, navigationBarStyle = transparent)
+        // In case a download finished without the app hearing of it, after a force stop for instance.
+        if (savedInstanceState == null && ModelDownloads(this).anyPending()) ModelJob.schedule(this, 0)
         val incoming = documentFrom(intent)
         val openLibrary = intent.action == SuiteLink.ACTION_LIBRARY
         val openModels = intent.action == SuiteLink.ACTION_MODELS

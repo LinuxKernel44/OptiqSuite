@@ -33,7 +33,7 @@ class AiService : Service() {
 
     // Everything below is used on the worker thread only, except the fields marked volatile.
     private var model = 0L
-    private var loadedTier: String? = null
+    private var loadedStamp: String? = null
     private var unload: ScheduledFuture<*>? = null
     private var initialized = false
 
@@ -110,15 +110,17 @@ class AiService : Service() {
 
     private fun answer(request: Bundle, listener: IAiListener): String {
         val tier = files.activeTier() ?: throw IOException("No AI model is installed. Add one in OptiqEditor.")
-        if (tier != loadedTier) {
+        val stamp = files.stamp(tier)
+        if (stamp != loadedStamp) {
             release()
             listener.onStage(AiContract.STAGE_LOADING)
             prepare()
             val (weights, vision) = files.visionModel(tier)
             val handle = NativeLlm.load(weights.bytes(), vision.bytes(), CONTEXT, threads(), if (tier == ModelCatalog.MAX.id) 768 else 384)
             synchronized(this) { model = handle }
-            loadedTier = tier
+            loadedStamp = stamp
         }
+        if (listener.asBinder() in cancelled) return ""
         val image = request.getByteArray(AiContract.IMAGE)?.let(::decode)
         listener.onStage(if (image != null) AiContract.STAGE_SEEING else AiContract.STAGE_THINKING)
         synchronized(this) {
@@ -176,19 +178,16 @@ class AiService : Service() {
             if (model != 0L) NativeLlm.free(model)
             model = 0
         }
-        loadedTier = null
+        loadedStamp = null
     }
 
     private fun File.bytes() = absolutePath.toByteArray()
 
-    /** As many threads as there are fast cores: slow ones would hold the others back. */
-    private fun threads(): Int {
-        val speeds = (0 until Runtime.getRuntime().availableProcessors()).mapNotNull { core ->
+    private fun threads() = threadCount(
+        (0 until Runtime.getRuntime().availableProcessors()).mapNotNull { core ->
             runCatching { File("/sys/devices/system/cpu/cpu$core/cpufreq/cpuinfo_max_freq").readText().trim().toInt() }.getOrNull()
-        }
-        val slowest = speeds.minOrNull() ?: return 4
-        return speeds.count { it > slowest }.takeIf { it >= 2 }?.coerceAtMost(6) ?: 4
-    }
+        },
+    )
 
     override fun onBind(intent: Intent): IBinder = binder
 

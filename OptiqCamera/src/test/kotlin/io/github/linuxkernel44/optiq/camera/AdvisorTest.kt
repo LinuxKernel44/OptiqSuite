@@ -5,6 +5,8 @@ import io.github.linuxkernel44.optiq.camera.ai.Possible
 import io.github.linuxkernel44.optiq.camera.ai.Scene
 import io.github.linuxkernel44.optiq.camera.engine.CaptureMode
 import io.github.linuxkernel44.optiq.camera.engine.Lens
+import io.github.linuxkernel44.optiq.camera.engine.ManualLimits
+import io.github.linuxkernel44.optiq.camera.engine.Metered
 import io.github.linuxkernel44.optiq.camera.engine.Setup
 import io.github.linuxkernel44.optiq.camera.engine.VideoChoice
 import io.github.linuxkernel44.optiq.camera.engine.VideoQuality
@@ -46,6 +48,29 @@ class AdvisorTest {
         assertEquals(2_000_000L, Advisor.combine(Advisor.suggestions(running, phone)).shutterNs)
         assertNull(Advisor.combine(Advisor.suggestions(running.copy(light = "low light"), phone)).shutterNs)
         assertNull(Advisor.combine(Advisor.suggestions(running, phone.copy(mode = CaptureMode.VIDEO))).shutterNs)
+    }
+
+    @Test
+    fun aTwoTimesCropIsNotOfferedTogetherWithRaw() {
+        val portrait = Scene("a face", "portrait", "low light", moving = false, tip = "")
+        val setup = Advisor.combine(Advisor.suggestions(portrait, phone))
+        assertEquals(ZoomChoice.TWO, setup.zoom)
+        assertNull(setup.raw)
+        assertEquals(true, Advisor.combine(Advisor.suggestions(portrait, phone.copy(hasTwo = false))).raw)
+    }
+
+    @Test
+    fun aFastShutterKeepsTheBrightnessAsked() {
+        val limits = ManualLimits(iso = 50..3200, shutterNs = 100_000L..1_000_000_000L)
+        val wanted = 2_000_000L
+        // Plenty of light: 1/100 s at ISO 100 becomes 1/500 s at ISO 500.
+        assertEquals(500 to wanted, Setup.fasterExposure(Metered(100, 10_000_000), wanted, 0f, limits))
+        assertEquals(1000 to wanted, Setup.fasterExposure(Metered(100, 10_000_000), wanted, 1f, limits))
+        assertEquals(250 to wanted, Setup.fasterExposure(Metered(100, 10_000_000), wanted, -1f, limits))
+        // Indoors the sensitivity runs out, so the shutter stays as long as the light needs.
+        assertEquals(3200 to 16_000_000L, Setup.fasterExposure(Metered(1600, 32_000_000), wanted, 0f, limits))
+        // Already at the highest sensitivity: nothing faster is possible.
+        assertNull(Setup.fasterExposure(Metered(3200, 32_000_000), wanted, 0f, limits))
     }
 
     @Test

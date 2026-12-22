@@ -1,6 +1,8 @@
 package io.github.linuxkernel44.optiq.camera.engine
 
 import kotlin.math.abs
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 enum class ZoomChoice { WIDE, ONE, TWO, TELE }
 
@@ -31,6 +33,22 @@ data class Setup(
                 ZoomChoice.TWO -> side.minByOrNull { abs(it.ratio - 2f) }
                 ZoomChoice.TELE -> side.maxByOrNull { it.ratio }
             }
+        }
+
+        /**
+         * The manual sensitivity and shutter that shoot at [wantedNs], or as near to it as the sensor
+         * allows, as bright as [metered] moved by [stops]. Null when that is no faster than now.
+         */
+        fun fasterExposure(metered: Metered, wantedNs: Long, stops: Float, limits: ManualLimits): Pair<Int, Long>? {
+            val light = metered.iso * metered.shutterNs.toDouble() * 2.0.pow(stops.toDouble())
+            var shutter = wantedNs.coerceIn(limits.shutterNs.first, limits.shutterNs.last)
+            val needed = light / shutter
+            val iso = needed.roundToInt().coerceIn(limits.iso.first, limits.iso.last)
+            // Out of sensitivity: make up the difference with time instead.
+            if (needed > limits.iso.last || needed < limits.iso.first) {
+                shutter = (light / iso).toLong().coerceIn(limits.shutterNs.first, limits.shutterNs.last)
+            }
+            return (iso to shutter).takeIf { shutter < metered.shutterNs }
         }
 
         fun pickQuality(qualities: List<VideoQuality>, choice: VideoChoice): VideoQuality? = when (choice) {

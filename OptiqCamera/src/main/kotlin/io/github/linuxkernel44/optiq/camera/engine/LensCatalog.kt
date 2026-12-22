@@ -15,6 +15,9 @@ data class Lens(
     val front: Boolean,
 ) {
     val label: String get() = Geometry.zoomLabel(ratio)
+
+    /** Close enough to twice the main camera to be offered as 2×. */
+    val isTwo get() = abs(ratio - 2f) < 0.3f
 }
 
 object LensCatalog {

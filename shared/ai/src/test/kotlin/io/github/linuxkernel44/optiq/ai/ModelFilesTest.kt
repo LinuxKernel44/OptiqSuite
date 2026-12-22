@@ -1,6 +1,7 @@
 package io.github.linuxkernel44.optiq.ai
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -47,6 +48,16 @@ class ModelFilesTest {
         assertNull(files.activeTier())
         files.file(ModelCatalog.CUSTOM_VISION).writeText("GGUF")
         assertEquals(ModelCatalog.CUSTOM, files.activeTier())
+    }
+
+    @Test
+    fun replacingACustomModelChangesItsStamp() {
+        val files = ModelFiles(folder.root)
+        files.file(ModelCatalog.CUSTOM_MODEL).writeText("GGUF one")
+        files.file(ModelCatalog.CUSTOM_VISION).writeText("GGUF")
+        val before = files.stamp(ModelCatalog.CUSTOM)
+        files.file(ModelCatalog.CUSTOM_MODEL).writeText("GGUF another")
+        assertNotEquals(before, files.stamp(ModelCatalog.CUSTOM))
     }
 
     @Test

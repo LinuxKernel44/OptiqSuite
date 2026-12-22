@@ -29,7 +29,16 @@ class ModelDownloads(context: Context) {
     private val ids = context.getSharedPreferences("downloads", Context.MODE_PRIVATE)
     private val directory = checkNotNull(context.getExternalFilesDir("models"))
     val files = ModelFiles(directory)
-    private val mutex = Mutex()
+
+    /** The file being checked right now, by the screen or in the background. */
+    val checking: ModelFile? get() = current
+
+    fun anyPending() = ModelCatalog.ALL.any(::pending)
+
+    /** Keeps a problem found in the background until the screen can show it. */
+    fun rememberFailure(message: String) = ids.edit().putString(FAILURE, message).apply()
+
+    fun takeFailure(): String? = ids.getString(FAILURE, null)?.also { ids.edit().remove(FAILURE).apply() }
 
     private fun part(file: ModelFile) = File(directory, file.name + ".download")
 
@@ -81,10 +90,15 @@ class ModelDownloads(context: Context) {
                     }
                     when (status) {
                         DownloadManager.STATUS_SUCCESSFUL -> {
-                            report(file, Progress(file.bytes, verifying = true))
-                            val valid = keep(part(file), file)
+                            current = file
+                            val problem = try {
+                                report(file, Progress(file.bytes, verifying = true))
+                                keep(part(file), file)
+                            } finally {
+                                current = null
+                            }
                             ids.edit().remove(file.name).apply()
-                            if (!valid) throw IOException("${file.name} arrived damaged. Download it again.")
+                            if (problem != null) throw IOException(problem)
                         }
                         DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING -> report(file, Progress(bytes))
                         DownloadManager.STATUS_PAUSED -> report(file, Progress(bytes, waiting = true))
@@ -101,10 +115,16 @@ class ModelDownloads(context: Context) {
         }
     }
 
-    private fun keep(source: File, file: ModelFile): Boolean {
+    /** Gives a downloaded file its real name, or says why it could not. */
+    private fun keep(source: File, file: ModelFile): String? {
         val valid = source.length() == file.bytes && source.inputStream().use { copyHashing(it, null) } == file.sha256
-        if (!valid || !source.renameTo(files.file(file.name))) source.delete()
-        return valid
+        val problem = when {
+            !valid -> "${file.name} arrived damaged. Download it again."
+            !source.renameTo(files.file(file.name)) -> "${file.name} could not be saved. Download it again."
+            else -> null
+        }
+        if (problem != null) source.delete()
+        return problem
     }
 
     private fun failure(reason: Int) = when (reason) {
@@ -152,5 +172,14 @@ class ModelDownloads(context: Context) {
         } finally {
             temporary.delete()
         }
+    }
+
+    private companion object {
+        const val FAILURE = "failure"
+
+        /** Shared, so that the screen and the background job never check the same file at once. */
+        val mutex = Mutex()
+
+        @Volatile var current: ModelFile? = null
     }
 }

@@ -56,12 +56,14 @@ object Advisor {
     fun suggestions(seen: Scene, can: Possible): List<Suggestion> {
         val found = mutableListOf<Suggestion>()
         val photo = can.mode == CaptureMode.PHOTO
-        if (!can.front && can.hasTwo && seen.scene in setOf("portrait", "food", "product")) {
+        val two = !can.front && can.hasTwo && seen.scene in setOf("portrait", "food", "product")
+        if (two) {
             found += Suggestion("2× lens", Setup(zoom = ZoomChoice.TWO))
         }
         if (!can.front && can.hasWide && seen.scene == "landscape") found += Suggestion("Wide lens", Setup(zoom = ZoomChoice.WIDE))
         val night = seen.scene == "night" || seen.light == "night lights" || seen.light == "low light"
-        if (photo && can.raw && (night || seen.scene == "landscape" || seen.scene == "city" || seen.scene == "sunset")) {
+        // RAW is the whole sensor, which has no 2× crop: offer one or the other.
+        if (photo && can.raw && !two && (night || seen.scene == "landscape" || seen.scene == "city" || seen.scene == "sunset")) {
             found += Suggestion("RAW + JPEG", Setup(raw = true))
         }
         when {

@@ -108,7 +108,10 @@ class AiClient(context: Context, private val host: String = SuiteLink.EDITOR_PAC
                 if (continuation.isActive) continuation.resumeWithException(AiException("The AI stopped, most likely for lack of memory"))
             }
             val listener = object : IAiListener.Stub() {
-                override fun onStage(stage: Int) = onStage(stage)
+                override fun onStage(stage: Int) {
+                    // The service may still be loading for a request that has been cancelled.
+                    if (continuation.isActive) onStage(stage)
+                }
 
                 override fun onResult(text: String) {
                     runCatching { binder.unlinkToDeath(death, 0) }

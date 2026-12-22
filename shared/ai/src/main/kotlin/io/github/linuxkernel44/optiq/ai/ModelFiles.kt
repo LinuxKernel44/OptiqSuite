@@ -44,6 +44,9 @@ class ModelFiles(private val directory: File) {
         }
     }
 
+    /** Changes whenever the files of [tier] do, so that a loaded model is not taken for a newer one. */
+    fun stamp(tier: String) = visionModel(tier).toList().joinToString { "${it.name}:${it.length()}:${it.lastModified()}" }
+
     val voiceModel get() = file(ModelCatalog.VOICE.files[0].name)
 
     fun delete(pack: ModelPack) = pack.files.forEach { file(it.name).delete() }

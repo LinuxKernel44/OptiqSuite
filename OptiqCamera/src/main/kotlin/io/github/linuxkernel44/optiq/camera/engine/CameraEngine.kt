@@ -260,8 +260,12 @@ class CameraEngine(private val context: Context) {
     /** A video mode asked for, chosen once the camera that will record has said what it offers. */
     private var pendingVideo: VideoChoice? = null
 
+    /** Set when flash was asked for, until the camera that opens says whether it has one. */
+    private var flashAsked = false
+
     /** Changes several settings and reopens the camera once. Not while recording. */
     fun apply(setup: Setup) = post {
+        if (setup.isEmpty) return@post
         val before = _state.value
         if (before.recordingSince != null || before.startingRecording) return@post
         val mode = setup.mode ?: before.mode
@@ -276,7 +280,14 @@ class CameraEngine(private val context: Context) {
         val state = _state.value
         val zoom = setup.zoom ?: ZoomChoice.ONE.takeIf { front != wasFront }
         if (zoom != null) {
-            Setup.pickLens(state.lenses, front, zoom)?.let { lens -> _state.update { it.copy(lens = lens, zoom = lens.zoom) } }
+            Setup.pickLens(state.lenses, front, zoom)?.let { lens ->
+                val missing = if (zoom == ZoomChoice.TWO && !lens.isTwo) {
+                    if (state.raw && mode == CaptureMode.PHOTO) "No 2× lens while saving RAW" else "No 2× lens here"
+                } else {
+                    null
+                }
+                _state.update { it.copy(lens = lens, zoom = lens.zoom, message = missing ?: it.message) }
+            }
         }
         setup.stops?.let { stops ->
             val step = state.limits.evStep
@@ -288,13 +299,27 @@ class CameraEngine(private val context: Context) {
         }
         setup.shutterNs?.let { wanted ->
             val limits = state.limits
-            // Only worth it when the camera is exposing longer: the sensitivity makes up the difference.
+            // Only worth it when the camera is exposing longer.
             if (limits.exposure && metered.iso > 0 && metered.shutterNs > wanted) {
-                val shutter = wanted.coerceIn(limits.shutterNs.first, limits.shutterNs.last)
-                val iso = (metered.iso * (metered.shutterNs.toDouble() / shutter)).toInt().coerceIn(limits.iso.first, limits.iso.last)
-                _state.update { it.copy(manual = it.manual.copy(iso = iso, shutterNs = shutter, ev = 0)) }
+                // The metered values already hold the compensation in force: trade it for the one asked for.
+                val inForce = if (before.manual.manualExposure) 0f else before.manual.ev * before.limits.evStep
+                val exposure = Setup.fasterExposure(metered, wanted, setup.stops?.let { it - inForce } ?: 0f, limits)
+                if (exposure == null) {
+                    _state.update { it.copy(message = "Not bright enough for a faster shutter") }
+                } else {
+                    val (iso, shutter) = exposure
+                    val short = if (shutter > wanted) {
+                        "Not bright enough for ${Exposure.shutterLabel(wanted)} s, using ${Exposure.shutterLabel(shutter).removeSuffix("s")} s"
+                    } else {
+                        null
+                    }
+                    _state.update {
+                        it.copy(manual = it.manual.copy(iso = iso, shutterNs = shutter, ev = 0), message = short ?: it.message)
+                    }
+                }
             }
         }
+        flashAsked = setup.flash != null && setup.flash != FlashMode.OFF
         pendingVideo = setup.video.takeIf { mode == CaptureMode.VIDEO }
         restart()
     }
@@ -408,11 +433,14 @@ class CameraEngine(private val context: Context) {
         val rawSize = map.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height }
         val rawAvailable = rawSize != null && hasCapability(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW)
         val limits = manualLimits(characteristics)
+        val hasFlash = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        val noFlash = flashAsked && !hasFlash
+        flashAsked = false
         _state.update {
             it.copy(
                 previewSize = previewSize,
                 sensorOrientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90,
-                flashAvailable = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
+                flashAvailable = hasFlash,
                 photoMegapixels = jpegSize.width * jpegSize.height / 1_000_000f,
                 videoQualities = qualities,
                 videoQuality = quality,
@@ -420,7 +448,8 @@ class CameraEngine(private val context: Context) {
                 limits = limits,
                 manual = fit(it.manual, limits),
                 // The flash cannot meter in a high speed session.
-                flash = if (highSpeed && it.flash == FlashMode.AUTO) FlashMode.OFF else it.flash,
+                flash = if (noFlash || (highSpeed && it.flash == FlashMode.AUTO)) FlashMode.OFF else it.flash,
+                message = if (noFlash) "This camera has no flash" else it.message,
             )
         }
 
