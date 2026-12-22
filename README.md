@@ -16,7 +16,8 @@ v0.1 is the foundation release. **It has no AI features yet.**
 OptiqCamera:
 - Full-resolution JPEG photos, and HEVC video up to the sizes and frame rates the phone offers to apps
 - Lens buttons, tap to focus, pinch to zoom, front camera
-- Flash modes, self-timer, grid, level, volume-key shutter
+- Flash modes, self-timer, grid, volume-key shutter
+- Level: a horizon line, or two crosses to square up when aimed straight down
 - One tap to open your latest shot in OptiqEditor
 - Device report: what your phone's cameras and encoders allow third-party apps to do
 

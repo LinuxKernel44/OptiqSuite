@@ -1,11 +1,11 @@
 package io.github.linuxkernel44.optiq.camera.ui
 
+import android.content.Context
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
-import android.view.OrientationEventListener
 import android.view.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -18,7 +18,10 @@ import androidx.compose.ui.platform.LocalView
 import io.github.linuxkernel44.optiq.camera.engine.Geometry
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 private fun degrees(rotation: Int) = when (rotation) {
     Surface.ROTATION_90 -> 90
@@ -48,59 +51,82 @@ fun rememberDisplayDegrees(): State<Int> {
     return state
 }
 
+/** Calls [onGravity] with the upward direction in device coordinates until the returned function runs. */
+private fun Context.watchGravity(onGravity: (x: Float, y: Float, z: Float) -> Unit): () -> Unit {
+    val manager = getSystemService(SensorManager::class.java)
+    val sensor = manager.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    val listener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val (x, y, z) = event.values
+            onGravity(x, y, z)
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+    manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+    return { manager.unregisterListener(listener) }
+}
+
 /**
  * How the phone is physically held, in quarter turns, even when screen rotation is locked.
- * A phone lying flat gives no reading, so it starts from (and after a screen rotation returns to)
- * the orientation that matches the screen.
+ * Aimed down or up it keeps the last upright reading, and a screen rotation resets it to match
+ * the screen.
  */
 @Composable
 fun rememberDeviceOrientation(displayDegrees: Int): State<Int> {
     val context = LocalContext.current
     val state = remember(displayDegrees) { mutableIntStateOf((360 - displayDegrees) % 360) }
     DisposableEffect(context, displayDegrees) {
-        val listener = object : OrientationEventListener(context) {
-            override fun onOrientationChanged(orientation: Int) {
-                if (orientation != ORIENTATION_UNKNOWN) {
-                    state.intValue = Geometry.snapOrientation(orientation, state.intValue)
-                }
+        val stop = context.watchGravity { x, y, z ->
+            // Always the strict limit: on the way down to a top-down shot, readings below it
+            // already swing with the slightest lean.
+            if (Geometry.isUpright(x, y, z, wasUpright = false)) {
+                state.intValue = Geometry.snapOrientation(Geometry.gravityOrientation(x, y), state.intValue)
             }
         }
-        listener.enable()
-        onDispose { listener.disable() }
+        onDispose { stop() }
     }
     return state
 }
 
-/** Angle of the horizon line on screen, or null when the phone lies flat. */
-@Composable
-fun rememberHorizon(displayDegrees: Int): State<Float?> {
-    val context = LocalContext.current
-    val state = remember { mutableStateOf<Float?>(null) }
-    DisposableEffect(displayDegrees) {
-        val manager = context.getSystemService(SensorManager::class.java)
-        val sensor = manager.getDefaultSensor(Sensor.TYPE_GRAVITY) ?: manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
-        val listener = object : SensorEventListener {
-            var smoothed: Float? = null
-            override fun onSensorChanged(event: SensorEvent) {
-                val (x, y) = event.values
-                if (x * x + y * y < 12f) {
-                    smoothed = null
-                    state.value = null
-                    return
-                }
-                val up = Math.toDegrees(atan2(x, y).toDouble()).toFloat()
-                var target = up - displayDegrees
-                target -= 360f * (target / 360f).roundToInt()
-                val previous = smoothed
-                val next = if (previous == null || abs(target - previous) > 90f) target else previous + (target - previous) * 0.25f
-                smoothed = next
-                state.value = next
-            }
+sealed interface Level {
+    /** The phone faces forward: [angle] of the horizon line on screen. */
+    data class Horizon(val angle: Float) : Level
 
-            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    /** The phone is aimed down or up: how far it is from flat, as the sine of the lean on each screen axis. */
+    data class TopDown(val x: Float, val y: Float) : Level
+}
+
+@Composable
+fun rememberLevel(displayDegrees: Int): State<Level?> {
+    val context = LocalContext.current
+    val state = remember { mutableStateOf<Level?>(null) }
+    DisposableEffect(displayDegrees) {
+        var upright = false
+        val stop = context.watchGravity { x, y, z ->
+            upright = Geometry.isUpright(x, y, z, upright)
+            val previous = state.value
+            // Direction of "up" on the screen, clockwise from the top.
+            val up = Math.toDegrees(atan2(x, y).toDouble()).toFloat() - displayDegrees
+            state.value = if (upright) {
+                var target = up
+                target -= 360f * (target / 360f).roundToInt()
+                val from = (previous as? Level.Horizon)?.angle
+                Level.Horizon(if (from == null || abs(target - from) > 90f) target else from + (target - from) * 0.25f)
+            } else {
+                val lean = hypot(x, y) / hypot(hypot(x, y), z).coerceAtLeast(0.1f)
+                val radians = Math.toRadians(up.toDouble())
+                val targetX = lean * sin(radians).toFloat()
+                val targetY = -lean * cos(radians).toFloat()
+                val from = previous as? Level.TopDown
+                if (from == null) {
+                    Level.TopDown(targetX, targetY)
+                } else {
+                    Level.TopDown(from.x + (targetX - from.x) * 0.25f, from.y + (targetY - from.y) * 0.25f)
+                }
+            }
         }
-        manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
-        onDispose { manager.unregisterListener(listener) }
+        onDispose { stop() }
     }
     return state
 }

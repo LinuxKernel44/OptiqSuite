@@ -15,6 +15,27 @@ class GeometryTest {
     }
 
     @Test
+    fun gravityGivesTheQuarterTurnTheFrameworkCounts() {
+        assertEquals(0, Geometry.gravityOrientation(0f, 9.8f))
+        assertEquals(270, Geometry.gravityOrientation(9.8f, 0f))
+        assertEquals(90, Geometry.gravityOrientation(-9.8f, 0f))
+        assertEquals(180, Geometry.gravityOrientation(0f, -9.8f))
+    }
+
+    @Test
+    fun aLeanWhileAimedDownIsNotReadAsAChangeOfGrip() {
+        // Held sideways, aimed at the ground, leaning 33 degrees from flat mostly end to end.
+        assertEquals(false, Geometry.isUpright(2f, 5f, 8.2f, wasUpright = true))
+        assertEquals(false, Geometry.isUpright(2f, 5f, 8.2f, wasUpright = false))
+        assertEquals(true, Geometry.isUpright(9.8f, 0f, 0.5f, wasUpright = false))
+        // Passed through while lowering the phone: must not change the grip.
+        assertEquals(false, Geometry.isUpright(2.8f, 4.5f, 7.4f, wasUpright = false))
+        // Around 40 degrees from flat, whichever state it was in is kept.
+        assertEquals(true, Geometry.isUpright(6.3f, 0f, 7.5f, wasUpright = true))
+        assertEquals(false, Geometry.isUpright(6.3f, 0f, 7.5f, wasUpright = false))
+    }
+
+    @Test
     fun jpegRotationForBackAndFrontCameras() {
         // Back camera mounted at 90 degrees, phone upright then turned to landscape.
         assertEquals(90, Geometry.outputRotation(90, 0, front = false))

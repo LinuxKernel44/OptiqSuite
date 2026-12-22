@@ -34,6 +34,7 @@ import io.github.linuxkernel44.optiq.camera.engine.CameraState
 import io.github.linuxkernel44.optiq.ui.OptiqColors
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Space kept for the tool rail and the shutter rail in landscape. */
@@ -50,7 +51,7 @@ fun Viewfinder(
     showGrid: Boolean,
     showLevel: Boolean,
 ) {
-    val horizon by rememberHorizon(displayDegrees)
+    val level by rememberLevel(displayDegrees)
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     val degrees by rememberUpdatedState(displayDegrees)
     LaunchedEffect(focusPoint) {
@@ -107,14 +108,26 @@ fun Viewfinder(
                         drawLine(line, Offset(0f, size.height * i / 3), Offset(size.width, size.height * i / 3), 1.dp.toPx())
                     }
                 }
-                val angle = horizon
-                if (showLevel && angle != null) {
-                    val tilt = angle - (angle / 90f).roundToInt() * 90f
-                    val color = if (abs(tilt) < 0.8f) OptiqColors.Mint else Color.White
-                    val half = size.minDimension * 0.22f
-                    rotate(angle) {
-                        drawLine(color, Offset(center.x - half, center.y), Offset(center.x + half, center.y), 2.5.dp.toPx())
+                when (val reading = level.takeIf { showLevel }) {
+                    is Level.Horizon -> {
+                        val tilt = reading.angle - (reading.angle / 90f).roundToInt() * 90f
+                        val color = if (abs(tilt) < 0.8f) OptiqColors.Mint else Color.White
+                        val half = size.minDimension * 0.22f
+                        rotate(reading.angle) {
+                            drawLine(color, Offset(center.x - half, center.y), Offset(center.x + half, center.y), 2.5.dp.toPx())
+                        }
                     }
+                    is Level.TopDown -> {
+                        // Two crosses that coincide when the sensor is parallel to the ground.
+                        val bubble = center + Offset(reading.x, reading.y) * (size.minDimension * 0.5f)
+                        val color = if (hypot(reading.x, reading.y) < 0.02f) OptiqColors.Mint else Color.White
+                        val arm = 14.dp.toPx()
+                        for ((at, tint) in listOf(center to Color.White.copy(alpha = 0.6f), bubble to color)) {
+                            drawLine(tint, at - Offset(arm, 0f), at + Offset(arm, 0f), 2.5.dp.toPx())
+                            drawLine(tint, at - Offset(0f, arm), at + Offset(0f, arm), 2.5.dp.toPx())
+                        }
+                    }
+                    null -> Unit
                 }
                 focusPoint?.let {
                     drawCircle(OptiqColors.Sun, radius = 34.dp.toPx(), center = it, style = Stroke(2.dp.toPx()))

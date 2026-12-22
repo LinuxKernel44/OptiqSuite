@@ -6,6 +6,7 @@ import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.camera2.params.DynamicRangeProfiles
 import android.media.MediaCodecList
 import android.media.MediaRecorder
 import android.net.Uri
@@ -98,6 +99,7 @@ object DeviceReport {
                 ),
             )
         }
+        out.put("physicalCameraIds", JSONArray(info.physicalCameraIds.toList()))
         out.put("requestKeys", JSONArray(info.availableCaptureRequestKeys.map { it.name }))
         out.put("sessionKeys", JSONArray(info.availableSessionKeys?.map { it.name }.orEmpty()))
         return out
@@ -106,6 +108,8 @@ object DeviceReport {
     private fun json(value: Any?): Any = when {
         value == null -> JSONObject.NULL
         value is Boolean || value is Int || value is Long || value is String -> value
+        // Has no readable toString, so list the HDR formats it holds.
+        Build.VERSION.SDK_INT >= 33 && value is DynamicRangeProfiles -> JSONArray(value.supportedProfiles.sorted())
         value.javaClass.isArray -> {
             val length = ReflectArray.getLength(value)
             // Large tables such as tone curves add size without telling us anything.

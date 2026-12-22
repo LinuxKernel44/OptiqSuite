@@ -2,6 +2,9 @@ package io.github.linuxkernel44.optiq.camera.engine
 
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Pure orientation and lens math, kept free of Android types so it can be unit tested. */
@@ -15,6 +18,20 @@ object Geometry {
         val distance = abs((degrees - current + 540) % 360 - 180)
         return if (distance <= 55) current else ((degrees + 45) / 90 * 90) % 360
     }
+
+    /**
+     * Whether gravity says which way up the phone is held. Aimed down or up, a slight sideways lean
+     * outweighs the rest, so it only counts once the phone is well clear of flat. The threshold
+     * depends on [wasUpright] to stop it flickering at the boundary.
+     */
+    fun isUpright(x: Float, y: Float, z: Float, wasUpright: Boolean): Boolean {
+        val fromFlat = Math.toDegrees(atan2(hypot(x, y), abs(z)).toDouble())
+        return fromFlat > if (wasUpright) 35 else 45
+    }
+
+    /** Gravity sensor reading to clockwise degrees from natural portrait, 0..359. */
+    fun gravityOrientation(x: Float, y: Float): Int =
+        (90 - Math.toDegrees(atan2(y, -x).toDouble()).roundToInt() + 360) % 360
 
     /** Value for CaptureRequest.JPEG_ORIENTATION and MediaRecorder.setOrientationHint. */
     fun outputRotation(sensorOrientation: Int, deviceOrientation: Int, front: Boolean): Int {
