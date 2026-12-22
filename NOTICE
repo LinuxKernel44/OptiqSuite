@@ -1,0 +1,14 @@
+Optiq Suite
+Copyright 2026 LinuxKernel44
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party work included in this repository and in the apps:
+
+- AndroidLiquidGlass ("backdrop") by Kyant, Apache-2.0
+  https://github.com/Kyant0/AndroidLiquidGlass
+  Vendored in third_party/AndroidLiquidGlass (see UPSTREAM.md there).
+  Components adapted from its catalog app are in
+  shared/ui/src/main/kotlin/io/github/linuxkernel44/optiq/ui/liquid/.
+- Sora and Inter fonts, SIL Open Font License 1.1
+  (see shared/ui/src/main/assets/licenses/).
+- AndroidX, Jetpack Compose, Media3 and Kotlin libraries, Apache-2.0.
