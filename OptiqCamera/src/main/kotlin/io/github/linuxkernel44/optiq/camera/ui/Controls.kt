@@ -99,9 +99,9 @@ fun BoxScope.CameraControls(
     onOpenLibrary: () -> Unit,
 ) {
     val recording = state.recordingSince != null
-    val safe = WindowInsets.displayCutout
-        .union(WindowInsets.statusBarsIgnoringVisibility)
-        .union(WindowInsets.navigationBarsIgnoringVisibility)
+    // In landscape the hidden status bar's room is needed: phones are short that way round.
+    val base = WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
+    val safe = if (landscape) base else base.union(WindowInsets.statusBarsIgnoringVisibility)
     val turn = Modifier.rotate(iconRotation)
 
     val tools: @Composable () -> Unit = {
@@ -238,7 +238,7 @@ fun BoxScope.CameraControls(
                     .glass(backdrop, 30.dp)
                     .verticalScroll(rememberScrollState())
                     .padding(6.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) { tools() }
         }
@@ -259,7 +259,7 @@ fun BoxScope.CameraControls(
             ) { lensButtons() }
             Column(
                 Modifier.width(86.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 // Hidden while recording but still taking their room, so the shutter stays under the thumb.

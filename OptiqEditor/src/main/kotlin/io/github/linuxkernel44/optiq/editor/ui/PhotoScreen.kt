@@ -146,10 +146,11 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onLeave: () -> Unit) {
                 .padding(end = if (landscape) SidePanel + 20.dp else 0.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // Tight enough for every button to fit on a 360 dp wide screen.
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            RoundButton(OptiqIcons.Back, "Back", leave)
+            RoundButton(OptiqIcons.Back, "Back", leave, size = TopButton)
             Spacer(Modifier.weight(1f))
             RoundButton(
                 OptiqIcons.Palette,
@@ -161,10 +162,11 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onLeave: () -> Unit) {
                 selected = neutral,
                 color = androidx.compose.ui.graphics.Color.White,
                 ink = OptiqColors.Ink,
+                size = TopButton,
             )
             CompareButton(model, state.comparing)
-            RoundButton(OptiqIcons.Undo, "Undo", model::undo, enabled = state.canUndo)
-            RoundButton(OptiqIcons.Redo, "Redo", model::redo, enabled = state.canRedo)
+            RoundButton(OptiqIcons.Undo, "Undo", model::undo, size = TopButton, enabled = state.canUndo)
+            RoundButton(OptiqIcons.Redo, "Redo", model::redo, size = TopButton, enabled = state.canRedo)
             Pill(if (state.exporting) "Saving" else "Export", model::export, selected = true, enabled = !state.exporting && state.preview != null)
         }
 
@@ -276,7 +278,7 @@ private fun Stage(state: PhotoState, modifier: Modifier) {
 @Composable
 private fun CompareButton(model: PhotoViewModel, comparing: Boolean) {
     Box {
-        RoundButton(OptiqIcons.Compare, "Hold to see the original", {}, selected = comparing)
+        RoundButton(OptiqIcons.Compare, "Hold to see the original", {}, size = TopButton, selected = comparing)
         Box(
             Modifier
                 .matchParentSize()
@@ -291,6 +293,8 @@ private fun CompareButton(model: PhotoViewModel, comparing: Boolean) {
         )
     }
 }
+
+private val TopButton = 44.dp
 
 private class Slider(val label: String, val read: (Adjustments) -> Float, val write: (Adjustments, Float) -> Adjustments)
 

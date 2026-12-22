@@ -3,6 +3,7 @@ package io.github.linuxkernel44.optiq.editor.ui
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -128,20 +130,34 @@ fun LibraryScreen(onOpen: (Document) -> Unit, onBack: () -> Unit) {
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RoundButton(OptiqIcons.Back, "Back", onBack)
-                Text("Library", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            val heading: @Composable () -> Unit = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RoundButton(OptiqIcons.Back, "Back", onBack)
+                    Text("Library", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("All", { kind = null }, selected = kind == null)
-                Pill("Photos", { kind = Kind.PHOTO }, selected = kind == Kind.PHOTO)
-                Pill("Videos", { kind = Kind.VIDEO }, selected = kind == Kind.VIDEO)
-                Pill("RAW", { kind = Kind.RAW }, selected = kind == Kind.RAW)
-                Pill(
-                    if (minRating == 0) "Any rating" else "$minRating★ and up",
-                    { minRating = (minRating + 1) % 6 },
-                    selected = minRating > 0,
-                )
+            val filters: @Composable () -> Unit = {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Pill("All", { kind = null }, selected = kind == null)
+                    Pill("Photos", { kind = Kind.PHOTO }, selected = kind == Kind.PHOTO)
+                    Pill("Videos", { kind = Kind.VIDEO }, selected = kind == Kind.VIDEO)
+                    Pill("RAW", { kind = Kind.RAW }, selected = kind == Kind.RAW)
+                    Pill(
+                        if (minRating == 0) "Any rating" else "$minRating★ and up",
+                        { minRating = (minRating + 1) % 6 },
+                        selected = minRating > 0,
+                    )
+                }
+            }
+            // A phone on its side is short, so the heading and the filters share one line there.
+            if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    heading()
+                    filters()
+                }
+            } else {
+                heading()
+                filters()
             }
             if (access != Access.ALL) {
                 Column(Modifier.fillMaxWidth().glass(backdrop, 24.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

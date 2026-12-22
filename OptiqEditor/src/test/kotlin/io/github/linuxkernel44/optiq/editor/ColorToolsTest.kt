@@ -100,6 +100,17 @@ class ColorToolsTest {
     }
 
     @Test
+    fun anEvenSpreadOfLevelsGivesAFlatHistogram() {
+        // Each of the 256 levels once: no column may stand out although there are fewer columns.
+        val ramp = IntArray(256) { 0xFF000000.toInt() or (it * 0x010101) }
+        val histogram = Scopes.draw(Scope.HISTOGRAM, ramp, 16, 16)
+        val heights = (1 until Scopes.WIDTH - 1).map { x ->
+            (0 until Scopes.HEIGHT).count { y -> histogram[y * Scopes.WIDTH + x] shr 16 and 0xFF == 0xE0 }
+        }
+        assertTrue("uneven: ${heights.min()} to ${heights.max()}", heights.max() - heights.min() <= 1)
+    }
+
+    @Test
     fun scopesShowWhereThePixelsAre() {
         val red = IntArray(64 * 64) { 0xFFFF0000.toInt() }
         val histogram = Scopes.draw(Scope.HISTOGRAM, red, 64, 64)

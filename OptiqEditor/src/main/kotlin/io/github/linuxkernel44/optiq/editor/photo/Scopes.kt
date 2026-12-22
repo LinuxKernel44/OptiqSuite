@@ -21,10 +21,11 @@ object Scopes {
     }
 
     private fun histogram(pixels: IntArray): IntArray {
-        val counts = Array(3) { IntArray(WIDTH) }
+        val levels = Array(3) { IntArray(256) }
         for (p in pixels) {
-            for (channel in 0..2) counts[channel][(p shr (16 - 8 * channel) and 0xFF) * WIDTH / 256]++
+            for (channel in 0..2) levels[channel][p shr (16 - 8 * channel) and 0xFF]++
         }
+        val counts = Array(3) { columns(levels[it]) }
         // The two ends are ignored for the scale so that clipping does not flatten the rest.
         val peak = counts.maxOf { c -> (1 until WIDTH - 1).maxOf { c[it] } }.coerceAtLeast(1)
         return IntArray(WIDTH * HEIGHT) { index ->
@@ -36,6 +37,24 @@ object Scopes {
             }
             if (color == 0) BACK else color or 0xFF000000.toInt()
         }
+    }
+
+    /**
+     * Spreads 256 levels evenly over the columns. A level on a boundary is shared between its two
+     * columns, else some columns would collect more levels than others and the graph would comb.
+     */
+    private fun columns(levels: IntArray): IntArray {
+        // In units where a level is WIDTH long and a column 256 long, both are whole numbers.
+        val sums = LongArray(WIDTH)
+        for (level in levels.indices) {
+            val start = level * WIDTH
+            val end = start + WIDTH
+            for (column in start / 256..(end - 1) / 256) {
+                val overlap = minOf(end, (column + 1) * 256) - maxOf(start, column * 256)
+                sums[column] += levels[level].toLong() * overlap
+            }
+        }
+        return IntArray(WIDTH) { (sums[it] / 256).toInt() }
     }
 
     private fun waveform(pixels: IntArray, width: Int, height: Int): IntArray {

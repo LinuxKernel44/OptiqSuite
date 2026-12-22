@@ -3,6 +3,7 @@ package io.github.linuxkernel44.optiq.camera.engine
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.util.Size
 import kotlin.math.abs
 
 /** One entry of the lens selector: a camera id plus the zoom ratio to apply to it. */
@@ -81,6 +82,46 @@ object LensCatalog {
         lenses.firstOrNull { it.front }?.let { result += it }
         return result
     }
+
+    /**
+     * The lenses offered at high speed. A camera that combines several sensors may hand a high speed
+     * session to the wrong one, so the main sensor's own camera is used when it is listed.
+     */
+    fun loadHighSpeed(manager: CameraManager, lenses: List<Lens>): List<Lens> {
+        val mainId = lenses.firstOrNull { !it.front && it.ratio == 1f }?.cameraId ?: return lenses
+        val main = manager.getCameraCharacteristics(mainId)
+        if (!main.has(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA)) return lenses
+        val wanted = main.highSpeedSizes()
+        val own = manager.cameraIdList.firstOrNull { id ->
+            val info = runCatching { manager.getCameraCharacteristics(id) }.getOrNull() ?: return@firstOrNull false
+            id != mainId && info.facing() == CameraMetadata.LENS_FACING_BACK &&
+                !info.has(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) &&
+                abs(info.equivalent() / main.equivalent() - 1f) < 0.15f && info.highSpeedSizes().containsAll(wanted)
+        } ?: return lenses
+        val maxZoom = manager.getCameraCharacteristics(own).get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE)?.upper ?: 1f
+        return listOfNotNull(
+            Lens(own, 1f, 1f, front = false),
+            Lens(own, 2f, 2f, front = false).takeIf { maxZoom >= 2f },
+            // The front camera stays reachable even without high speed.
+            lenses.firstOrNull { it.front },
+        )
+    }
+
+    /**
+     * The sensor behind [camera] at 1x, or [camera] itself if it is a single one. A combined camera
+     * may describe its colors with a stand-in matrix, which the sensor's own does not.
+     */
+    fun mainSensor(manager: CameraManager, camera: CameraCharacteristics): CameraCharacteristics =
+        camera.physicalCameraIds
+            .mapNotNull { runCatching { manager.getCameraCharacteristics(it) }.getOrNull() }
+            .minByOrNull { abs(it.equivalent() - camera.equivalent()) }
+            ?: camera
+
+    private fun CameraCharacteristics.has(capability: Int) =
+        get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.contains(capability) == true
+
+    private fun CameraCharacteristics.highSpeedSizes(): Set<Size> =
+        get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)?.highSpeedVideoSizes.orEmpty().toSet()
 
     private fun CameraCharacteristics.facing() = get(CameraCharacteristics.LENS_FACING)
 

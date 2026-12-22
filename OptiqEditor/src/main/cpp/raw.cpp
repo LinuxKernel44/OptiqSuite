@@ -87,6 +87,17 @@ void setString(JNIEnv *env, jobjectArray array, int index, const char *text) {
     env->DeleteLocalRef(value);
 }
 
+// LibRaw does not read the ISO of a DNG that states it beside the picture rather than in an Exif
+// block, as Android's own DNG writer does. This picks it up as the file is parsed.
+void readIso(void *iso, int tag, int type, int length, unsigned int order, void *stream, INT64) {
+    constexpr int kIsoTag = 0x8827, kShortType = 3;
+    uint8_t bytes[2];
+    if ((tag & 0xffff) != kIsoTag || type != kShortType || length < 1) return;
+    if (static_cast<LibRaw_abstract_datastream *>(stream)->read(bytes, 1, 2) != 2) return;
+    const bool little = order == 0x4949;
+    *static_cast<int *>(iso) = bytes[little ? 0 : 1] | bytes[little ? 1 : 0] << 8;
+}
+
 jobject develop(JNIEnv *env, int fd, int maxEdge, jintArray outSize, jobjectArray outNames, jdoubleArray outValues) {
     struct stat info {};
     if (fstat(fd, &info) != 0 || info.st_size <= 0) {
@@ -103,6 +114,8 @@ jobject develop(JNIEnv *env, int fd, int maxEdge, jintArray outSize, jobjectArra
 
     // The decoder object is far too large for the stack.
     auto raw = std::make_unique<LibRaw>();
+    int statedIso = 0;
+    raw->set_exifparser_handler(readIso, &statedIso);
     int status = raw->open_buffer(file.data, file.size);
     if (status != LIBRAW_SUCCESS) {
         fail(env, libraw_strerror(status));
@@ -130,7 +143,7 @@ jobject develop(JNIEnv *env, int fd, int maxEdge, jintArray outSize, jobjectArra
     setString(env, outNames, 1, raw->imgdata.idata.model);
     setString(env, outNames, 2, raw->imgdata.lens.Lens);
     const auto &other = raw->imgdata.other;
-    const jdouble values[5] = {other.iso_speed, other.shutter, other.aperture, other.focal_len,
+    const jdouble values[5] = {other.iso_speed > 0 ? other.iso_speed : statedIso, other.shutter, other.aperture, other.focal_len,
                                static_cast<jdouble>(other.timestamp)};
     env->SetDoubleArrayRegion(outValues, 0, 5, values);
 

@@ -185,7 +185,8 @@ private fun DialRow(
     autoLabel: String = "Auto",
     onChange: (Float) -> Unit,
 ) {
-    val latestValue by rememberUpdatedState(value)
+    // A combined camera can report values beyond this lens's limits, such as macro focus.
+    val latestValue by rememberUpdatedState(value.coerceIn(range))
     val latestChange by rememberUpdatedState(onChange)
     val read = remember { { latestValue } }
     Row(

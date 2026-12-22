@@ -45,6 +45,9 @@ Both apps have dedicated portrait and landscape layouts.
 - RAW: DNG files with lossy JPEG compression are not supported, and sensors above
   40 megapixels are developed at half size.
 - CR3 exports keep the camera, lens and exposure data, but not the location.
+- On phones that combine their rear lenses into one camera, such as the OnePlus 15, 120 fps
+  video uses the main sensor only, at 1× and 2×.
+- On the OnePlus 15, 4K 120 fps clips lose some frames: up to 5% in tests.
 - Star ratings are kept inside OptiqEditor and are lost if it is uninstalled.
 - To see camera shots in the library, OptiqEditor asks for access to photos and videos.
 

@@ -31,6 +31,7 @@ import android.media.MediaCodecList
 import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
@@ -78,10 +79,12 @@ class CameraEngine(private val context: Context) {
 
     private var normalLenses = emptyList<Lens>()
     private var rawLenses = emptyList<Lens>()
+    private var highSpeedLenses = emptyList<Lens>()
 
     /** The last automatic choices, the starting point when a setting is made manual. */
     private var metered = Metered()
     private var meteredColors: ColorSpaceTransform? = null
+    private val qualityByFacing = mutableMapOf<Boolean, VideoQuality>()
     private var frames = 0
 
     private var pendingRawImage: Image? = null
@@ -96,8 +99,15 @@ class CameraEngine(private val context: Context) {
 
     private var onPreviewResult: ((TotalCaptureResult) -> Unit)? = null
 
+    private var framesSeen = 0L
+
+    /** Attempts left when the camera is still held, usually by our own session closing. */
+    private var openRetries = OPEN_RETRIES
+
     private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            framesSeen++
+            openRetries = OPEN_RETRIES
             observe(result)
             onPreviewResult?.invoke(result)
         }
@@ -159,9 +169,17 @@ class CameraEngine(private val context: Context) {
             }
             return@post
         }
-        val sameCamera = lens.cameraId == state.lens?.cameraId && device != null
-        _state.update { it.copy(lens = lens, zoom = lens.zoom) }
-        if (sameCamera) applyZoom(lens.zoom) else restart()
+        var quality = state.videoQuality
+        // Each side of the phone keeps its own video mode, as they do not offer the same ones.
+        val previous = state.lens
+        if (previous != null && previous.front != lens.front) {
+            quality?.let { qualityByFacing[previous.front] = it }
+            quality = qualityByFacing[lens.front] ?: quality
+        }
+        _state.update { it.copy(lens = lens, zoom = lens.zoom, videoQuality = quality) }
+        useLensList()
+        val chosen = _state.value.lens ?: return@post
+        if (chosen.cameraId == state.lens?.cameraId && device != null) applyZoom(chosen.zoom) else restart()
     }
 
     fun flip() {
@@ -185,10 +203,14 @@ class CameraEngine(private val context: Context) {
         restart()
     }
 
-    /** RAW and normal shooting offer different lenses; keeps the closest one selected. */
+    /** RAW, high speed and normal shooting offer different lenses; keeps the closest one selected. */
     private fun useLensList() {
         val state = _state.value
-        val list = if (state.raw && state.mode == CaptureMode.PHOTO) rawLenses else normalLenses
+        val list = when {
+            state.raw && state.mode == CaptureMode.PHOTO -> rawLenses
+            state.highSpeed && state.lens?.front != true -> highSpeedLenses
+            else -> normalLenses
+        }
         if (list.isEmpty() || list == state.lenses) return
         val front = state.lens?.front == true
         val ratio = state.lens?.ratio ?: 1f
@@ -199,10 +221,14 @@ class CameraEngine(private val context: Context) {
     fun setVideoQuality(quality: VideoQuality) = post {
         val state = _state.value
         if (state.recordingSince != null || quality == state.videoQuality) return@post
-        // High speed needs its own kind of session, with the preview at the video's size.
-        val reopen = quality.highSpeed || state.videoQuality?.highSpeed == true
         _state.update { it.copy(videoQuality = quality) }
-        if (reopen) restart()
+        useLensList()
+        if (_state.value.lens?.cameraId != state.lens?.cameraId) return@post restart()
+        // High speed leaves exposure, focus and white balance to the camera.
+        request?.let {
+            applyCommon(it)
+            repeat()
+        }
     }
 
     fun setManual(change: (Manual, Metered) -> Manual) = post {
@@ -253,6 +279,7 @@ class CameraEngine(private val context: Context) {
         if (normalLenses.isEmpty()) {
             normalLenses = LensCatalog.load(manager)
             rawLenses = LensCatalog.loadRaw(manager, normalLenses)
+            highSpeedLenses = LensCatalog.loadHighSpeed(manager, normalLenses)
             val main = normalLenses.firstOrNull { !it.front && it.ratio == 1f } ?: normalLenses.firstOrNull()
             _state.update { it.copy(lenses = normalLenses, lens = main, zoom = main?.zoom ?: 1f) }
         }
@@ -281,9 +308,15 @@ class CameraEngine(private val context: Context) {
 
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
-                    if (gen == generation) {
-                        close()
-                        fail("Camera error $error", null)
+                    if (gen != generation) return
+                    close()
+                    // The camera may still be closing, or its system service restarting after a crash.
+                    val busy = error == CameraDevice.StateCallback.ERROR_CAMERA_IN_USE ||
+                        error == CameraDevice.StateCallback.ERROR_MAX_CAMERAS_IN_USE
+                    if (!busy) fail("Camera error $error", null)
+                    if (openRetries-- > 0) {
+                        val closed = generation
+                        handler.postDelayed({ if (closed == generation) restart() }, OPEN_RETRY_MS)
                     }
                 }
             },
@@ -327,11 +360,9 @@ class CameraEngine(private val context: Context) {
             ?: qualities.firstOrNull { it.height == 2160 && it.fps == 30 }
             ?: qualities.firstOrNull { !it.highSpeed }
         val highSpeed = video && quality?.highSpeed == true
-        val previewSize = if (highSpeed) {
-            Size(quality!!.width, quality.height)
-        } else {
-            choosePreviewSize(map, if (video) 16f / 9f else 4f / 3f)
-        }
+        // High speed modes preview in a normal session too: some cameras deliver no frame to a high
+        // speed session that only previews. See startRecording.
+        val previewSize = choosePreviewSize(map, if (video) 16f / 9f else 4f / 3f)
         val rawSize = map.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height }
         val rawAvailable = rawSize != null && hasCapability(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW)
         val limits = manualLimits(characteristics)
@@ -370,29 +401,26 @@ class CameraEngine(private val context: Context) {
                 outputs += raw.surface
             }
         }
-        createSession(outputs, highSpeed) {
-            val template = if (highSpeed) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
-            val builder = checkNotNull(device).createCaptureRequest(template)
+        createSession(outputs, highSpeed = false) {
+            val builder = checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
             builder.addTarget(surface)
             request = builder
             applyCommon(builder)
-            if (highSpeed) {
-                // While only previewing, the camera may run slower than the recording rate.
-                val ranges = map.getHighSpeedVideoFpsRangesFor(previewSize)
-                val range = ranges.filter { it.upper == quality!!.fps }.minByOrNull { it.lower }
-                if (range != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
-            }
             repeat()
             _state.update { it.copy(ready = true) }
         }
     }
 
+    /**
+     * [parameters] tells the camera what the session is for before it is set up. A high speed session
+     * needs its frame rate there, or the sensor may be left in a slow mode.
+     */
     private fun createSession(outputs: List<Surface>, highSpeed: Boolean, onReady: () -> Unit) {
         val camera = device ?: return
         val gen = generation
         session?.close()
         session = null
-        camera.createCaptureSession(
+        val configuration =
             SessionConfiguration(
                 if (highSpeed) SessionConfiguration.SESSION_HIGH_SPEED else SessionConfiguration.SESSION_REGULAR,
                 outputs.map(::OutputConfiguration),
@@ -416,8 +444,8 @@ class CameraEngine(private val context: Context) {
                         }
                     }
                 },
-            ),
-        )
+            )
+        camera.createCaptureSession(configuration)
     }
 
     private fun hasCapability(capability: Int): Boolean =
@@ -470,7 +498,9 @@ class CameraEngine(private val context: Context) {
                     }
                     .map { fps -> VideoQuality(size.width, size.height, fps) }
             }
-        return regular + highSpeedQualities(map)
+        // Largest and fastest first, so that 4K 120 is not hidden at the end of the row.
+        return (regular + highSpeedQualities(map))
+            .sortedWith(compareByDescending<VideoQuality> { it.height }.thenByDescending { it.fps })
     }
 
     private fun highSpeedQualities(map: StreamConfigurationMap): List<VideoQuality> {
@@ -527,6 +557,18 @@ class CameraEngine(private val context: Context) {
     }
 
     private fun applyWhiteBalance(builder: CaptureRequest.Builder, kelvin: Int?) {
+        // Where the camera converts kelvins itself, its own calibration is better than ours.
+        if (kelvin != null && Build.VERSION.SDK_INT >= 36) {
+            val range = info?.get(CameraCharacteristics.COLOR_CORRECTION_COLOR_TEMPERATURE_RANGE)
+            val modes = info?.get(CameraCharacteristics.COLOR_CORRECTION_AVAILABLE_MODES)
+            if (range != null && modes?.contains(CameraMetadata.COLOR_CORRECTION_MODE_CCT) == true) {
+                builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
+                builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_CCT)
+                builder.set(CaptureRequest.COLOR_CORRECTION_COLOR_TEMPERATURE, range.clamp(kelvin))
+                builder.set(CaptureRequest.COLOR_CORRECTION_COLOR_TINT, 0)
+                return
+            }
+        }
         val gains = kelvin?.let(::gainsFor)
         if (gains == null) {
             builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
@@ -540,7 +582,7 @@ class CameraEngine(private val context: Context) {
     }
 
     private fun gainsFor(kelvin: Int): FloatArray? {
-        val characteristics = info ?: return null
+        val characteristics = LensCatalog.mainSensor(manager, info ?: return null)
         fun matrix(transform: ColorSpaceTransform?) =
             transform?.let { t -> DoubleArray(9) { t.getElement(it % 3, it / 3).toDouble() } }
         val first = matrix(characteristics.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1)) ?: return null
@@ -875,12 +917,14 @@ class CameraEngine(private val context: Context) {
                 prepare()
             }
             val recordSurface = media.surface
+            // Every output of a high speed session has the video's size.
+            if (quality.highSpeed) texture?.setDefaultBufferSize(quality.width, quality.height)
+            val builder = checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
+            builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(quality.fps, quality.fps))
             createSession(listOf(preview, recordSurface), quality.highSpeed) {
-                val builder = checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
                 builder.addTarget(preview)
                 builder.addTarget(recordSurface)
                 applyCommon(builder)
-                builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(quality.fps, quality.fps))
                 val stabilization = info?.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
                 if (!quality.highSpeed && stabilization?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) {
                     builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
@@ -890,12 +934,25 @@ class CameraEngine(private val context: Context) {
                 sound.play(MediaActionSound.START_VIDEO_RECORDING)
                 media.start()
                 _state.update { it.copy(startingRecording = false, recordingSince = SystemClock.elapsedRealtime()) }
+                watchForFrames(media, quality)
             }
         } catch (e: Exception) {
             abandonRecording()
             fail("Recording could not start at ${quality.label}", e)
             restart()
         }
+    }
+
+    /** A camera may accept a mode and then never deliver a picture: better to say so than to record nothing. */
+    private fun watchForFrames(media: MediaRecorder, quality: VideoQuality) {
+        val before = framesSeen
+        handler.postDelayed({
+            if (recorder === media && framesSeen == before) {
+                abandonRecording()
+                fail("The camera sent no picture at ${quality.label}. Try another quality.", null)
+                restart()
+            }
+        }, FRAMES_TIMEOUT_MS)
     }
 
     fun stopRecording() = post {
@@ -979,6 +1036,9 @@ class CameraEngine(private val context: Context) {
 
     private companion object {
         const val PREVIEW_LONGEST_NS = 100_000_000L
+        const val FRAMES_TIMEOUT_MS = 2_500L
+        const val OPEN_RETRIES = 3
+        const val OPEN_RETRY_MS = 2_000L
 
         val IDENTITY = ColorSpaceTransform(intArrayOf(1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1))
     }
