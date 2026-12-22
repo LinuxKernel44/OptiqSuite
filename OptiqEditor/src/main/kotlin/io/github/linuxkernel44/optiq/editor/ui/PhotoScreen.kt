@@ -60,6 +60,7 @@ import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.linuxkernel44.optiq.editor.photo.Adjustments
+import io.github.linuxkernel44.optiq.editor.photo.AiSlider
 import io.github.linuxkernel44.optiq.editor.photo.PhotoState
 import io.github.linuxkernel44.optiq.editor.photo.PhotoViewModel
 import io.github.linuxkernel44.optiq.ui.OptiqColors
@@ -72,14 +73,14 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class Tab(val title: String) {
-    LIGHT("Light"), COLOR("Color"), CURVES("Curves"), MIXER("Mixer"), GRADE("Grade"), EFFECTS("Effects"), GEOMETRY("Geometry"), LOOKS("Looks")
+    AI("AI"), LIGHT("Light"), COLOR("Color"), CURVES("Curves"), MIXER("Mixer"), GRADE("Grade"), EFFECTS("Effects"), GEOMETRY("Geometry"), LOOKS("Looks")
 }
 
 private val SidePanel = 330.dp
 private val BottomPanel = 344.dp
 
 @Composable
-fun PhotoScreen(model: PhotoViewModel, uri: Uri, onLeave: () -> Unit) {
+fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: () -> Unit) {
     val context = LocalContext.current
     val state by model.state.collectAsStateWithLifecycle()
     LaunchedEffect(uri) { model.open(uri) }
@@ -154,14 +155,14 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onLeave: () -> Unit) {
             Spacer(Modifier.weight(1f))
             RoundButton(
                 OptiqIcons.Palette,
-                if (neutral) "Neutral view on. Switch to vivid view" else "Vivid view on. Switch to neutral view",
+                if (neutral) "Gray surround on. Switch to black" else "Black surround on. Switch to gray",
                 {
                     neutral = !neutral
                     preferences.edit().putBoolean("neutral", neutral).apply()
                 },
                 selected = neutral,
                 color = androidx.compose.ui.graphics.Color.White,
-                ink = OptiqColors.Ink,
+                ink = OptiqColors.Black,
                 size = TopButton,
             )
             CompareButton(model, state.comparing)
@@ -194,7 +195,7 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onLeave: () -> Unit) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Tab.entries.forEach { entry ->
-                    Pill(entry.title, { tab = entry }, selected = tab == entry, color = androidx.compose.ui.graphics.Color.White, ink = OptiqColors.Ink)
+                    Pill(entry.title, { tab = entry }, selected = tab == entry, color = androidx.compose.ui.graphics.Color.White, ink = OptiqColors.Black)
                 }
             }
             Column(
@@ -203,6 +204,7 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onLeave: () -> Unit) {
             ) {
                 key(tab) {
                     when (tab) {
+                        Tab.AI -> AiTool(model, state, onModels)
                         Tab.CURVES -> CurveTool(state.adjustments.curves, model)
                         Tab.MIXER -> MixerTool(state.adjustments.mixer, model, backdrop)
                         Tab.GRADE -> GradeTool(model, state, backdrop)
@@ -339,6 +341,8 @@ private fun Controls(tab: Tab, adjustments: Adjustments, model: PhotoViewModel, 
                 backdrop = backdrop,
                 onChange = { next -> model.change { slider.write(it, next) } },
                 onRelease = model::commit,
+                onAuto = AiSlider.entries.firstOrNull { it.name.equals(slider.label, ignoreCase = true) && it != AiSlider.VIGNETTE }
+                    ?.let { ai -> { model.autoSlider(ai) } },
             )
         }
     }

@@ -60,8 +60,8 @@ fun ProPanel(
                     label,
                     { dial = if (dial == target) Dial.NONE else target },
                     selected = dial == target,
-                    color = if (set) OptiqColors.Sun else Color.White,
-                    ink = OptiqColors.Ink,
+                    color = if (set) OptiqColors.Accent else Color.White,
+                    ink = OptiqColors.Black,
                 )
             }
             if (!state.highSpeed) {
@@ -73,9 +73,9 @@ fun ProPanel(
                 if (limits.maxFocus > 0f) chip(Dial.FOCUS, if (manual.focus != null) "MF" else "AF", manual.focus != null)
                 if (limits.ev.first != limits.ev.last) chip(Dial.COMPENSATION, "EV ${compensation(manual.ev, limits.evStep)}", manual.ev != 0)
             }
-            Pill("Peaking", { onAssist(assist.copy(peaking = !assist.peaking)) }, selected = assist.peaking, color = OptiqColors.Mint, ink = OptiqColors.OnMint)
-            Pill("Zebras", { onAssist(assist.copy(zebras = !assist.zebras)) }, selected = assist.zebras, color = OptiqColors.Mint, ink = OptiqColors.OnMint)
-            Pill("Histogram", { onAssist(assist.copy(histogram = !assist.histogram)) }, selected = assist.histogram, color = OptiqColors.Mint, ink = OptiqColors.OnMint)
+            Pill("Peaking", { onAssist(assist.copy(peaking = !assist.peaking)) }, selected = assist.peaking, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
+            Pill("Zebras", { onAssist(assist.copy(zebras = !assist.zebras)) }, selected = assist.zebras, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
+            Pill("Histogram", { onAssist(assist.copy(histogram = !assist.histogram)) }, selected = assist.histogram, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
         }
 
         if (state.highSpeed) {

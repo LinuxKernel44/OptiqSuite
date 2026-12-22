@@ -12,17 +12,16 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-/** The vivid palette shared by both apps. */
+/** Black and graphite, so that only the pictures carry color, with one accent for what is set. */
 object OptiqColors {
-    val Ink = Color(0xFF140B33)
-    val Violet = Color(0xFF2A1470)
-    val Mint = Color(0xFF2EF2D0)
-    val OnMint = Color(0xFF08251F)
-    val Sun = Color(0xFFFFD94D)
-    val OnSun = Color(0xFF2A1600)
-    val Coral = Color(0xFFFF5F7A)
-    val Record = Color(0xFFFF3D5A)
-    val Glass = Color(0x8C160A34)
+    val Black = Color(0xFF000000)
+    val Surface = Color(0xFF161618)
+    val Hairline = Color(0x1FFFFFFF)
+    val Muted = Color(0xFF9A9AA0)
+    val Accent = Color(0xFFFFC53D)
+    val OnAccent = Color(0xFF1C1300)
+    val Record = Color(0xFFFF453A)
+    val Glass = Color(0xB32A2A2D)
 
     /** Neutral surround and chrome used while judging color. */
     val NeutralSurround = Color(0xFF6B6B6B)
@@ -53,12 +52,12 @@ private fun head(size: Int) =
 fun OptiqTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = darkColorScheme(
-            primary = OptiqColors.Mint,
-            onPrimary = OptiqColors.OnMint,
-            secondary = OptiqColors.Sun,
-            background = OptiqColors.Ink,
+            primary = OptiqColors.Accent,
+            onPrimary = OptiqColors.OnAccent,
+            secondary = Color.White,
+            background = OptiqColors.Black,
             onBackground = Color.White,
-            surface = OptiqColors.Violet,
+            surface = OptiqColors.Surface,
             onSurface = Color.White,
         ),
         typography = Typography(

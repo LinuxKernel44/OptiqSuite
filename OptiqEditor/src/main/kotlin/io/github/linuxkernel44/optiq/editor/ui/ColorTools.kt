@@ -103,7 +103,7 @@ fun CurveTool(curves: Curves, model: PhotoViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         PillRow {
             Channel.entries.forEach {
-                Pill(it.title, { channel = it }, selected = channel == it, color = it.color, ink = OptiqColors.Ink)
+                Pill(it.title, { channel = it }, selected = channel == it, color = it.color, ink = OptiqColors.Black)
             }
         }
         Canvas(
@@ -150,7 +150,7 @@ fun CurveTool(curves: Curves, model: PhotoViewModel) {
             points.forEachIndexed { i, point ->
                 val at = Offset(point.x * size.width, (1f - point.y) * size.height)
                 drawCircle(channel.color, (if (i == selected) 8 else 6).dp.toPx(), at)
-                if (i == selected) drawCircle(OptiqColors.Ink, 3.dp.toPx(), at)
+                if (i == selected) drawCircle(OptiqColors.Black, 3.dp.toPx(), at)
             }
         }
         PillRow {
@@ -262,7 +262,7 @@ fun GradeTool(model: PhotoViewModel, state: PhotoState, backdrop: Backdrop) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         PillRow {
             Tones.entries.forEach {
-                Pill(it.title, { tones = it }, selected = tones == it, color = Color.White, ink = OptiqColors.Ink)
+                Pill(it.title, { tones = it }, selected = tones == it, color = Color.White, ink = OptiqColors.Black)
             }
         }
         Canvas(

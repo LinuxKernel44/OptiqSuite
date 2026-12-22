@@ -55,6 +55,7 @@ fun Viewfinder(
     showGrid: Boolean,
     showLevel: Boolean,
     assist: AssistOptions,
+    onPreview: (PreviewView) -> Unit,
 ) {
     val level by rememberLevel(displayDegrees)
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
@@ -109,7 +110,12 @@ fun Viewfinder(
                 },
         ) {
             AndroidView(
-                factory = { context -> PreviewView(context) { engine.attach(it) }.also { preview = it } },
+                factory = { context ->
+                    PreviewView(context) { engine.attach(it) }.also {
+                        preview = it
+                        onPreview(it)
+                    }
+                },
                 update = { it.update(buffer, displayDegrees) },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -125,7 +131,7 @@ fun Viewfinder(
                 when (val reading = level.takeIf { showLevel }) {
                     is Level.Horizon -> {
                         val tilt = reading.angle - (reading.angle / 90f).roundToInt() * 90f
-                        val color = if (abs(tilt) < 0.8f) OptiqColors.Mint else Color.White
+                        val color = if (abs(tilt) < 0.8f) OptiqColors.Accent else Color.White
                         val half = size.minDimension * 0.22f
                         rotate(reading.angle) {
                             drawLine(color, Offset(center.x - half, center.y), Offset(center.x + half, center.y), 2.5.dp.toPx())
@@ -134,7 +140,7 @@ fun Viewfinder(
                     is Level.TopDown -> {
                         // Two crosses that coincide when the sensor is parallel to the ground.
                         val bubble = center + Offset(reading.x, reading.y) * (size.minDimension * 0.5f)
-                        val color = if (hypot(reading.x, reading.y) < 0.02f) OptiqColors.Mint else Color.White
+                        val color = if (hypot(reading.x, reading.y) < 0.02f) OptiqColors.Accent else Color.White
                         val arm = 14.dp.toPx()
                         for ((at, tint) in listOf(center to Color.White.copy(alpha = 0.6f), bubble to color)) {
                             drawLine(tint, at - Offset(arm, 0f), at + Offset(arm, 0f), 2.5.dp.toPx())
@@ -144,7 +150,7 @@ fun Viewfinder(
                     null -> Unit
                 }
                 focusPoint?.let {
-                    drawCircle(OptiqColors.Sun, radius = 34.dp.toPx(), center = it, style = Stroke(2.dp.toPx()))
+                    drawCircle(OptiqColors.Accent, radius = 34.dp.toPx(), center = it, style = Stroke(2.dp.toPx()))
                 }
             }
         }

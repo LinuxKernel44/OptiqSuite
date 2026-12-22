@@ -1,5 +1,10 @@
 package io.github.linuxkernel44.optiq.editor.ui
 
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.clickable
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -21,8 +26,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
@@ -35,18 +38,10 @@ import io.github.linuxkernel44.optiq.ui.liquid.LiquidSlider
 @Composable
 fun isLandscape() = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
 
-/** Colorful light behind the glass, or flat mid gray while judging color. */
+/** Black, or flat mid gray while judging color. */
 @Composable
 fun Background(neutral: Boolean) {
-    val modifier = if (neutral) {
-        Modifier.background(OptiqColors.NeutralSurround)
-    } else {
-        Modifier
-            .background(Brush.verticalGradient(listOf(OptiqColors.Violet, OptiqColors.Ink)))
-            .background(Brush.radialGradient(listOf(Color(0xCCFF5F7A), Color.Transparent), Offset(0f, 2000f), 1100f))
-            .background(Brush.radialGradient(listOf(Color(0x992EF2D0), Color.Transparent), Offset(2000f, 500f), 1000f))
-    }
-    Box(Modifier.fillMaxSize().then(modifier))
+    Box(Modifier.fillMaxSize().background(if (neutral) OptiqColors.NeutralSurround else OptiqColors.Black))
 }
 
 /** A slider with its name and value. Safe against the slider keeping its first callbacks. */
@@ -60,14 +55,30 @@ fun LabeledSlider(
     backdrop: Backdrop,
     onChange: (Float) -> Unit,
     onRelease: () -> Unit = {},
+    /** Offers to set the value from the photo itself. */
+    onAuto: (() -> Unit)? = null,
 ) {
     val latestValue by rememberUpdatedState(value)
     val latestChange by rememberUpdatedState(onChange)
     val latestRelease by rememberUpdatedState(onRelease)
     val read = remember { { latestValue } }
     Column(Modifier.padding(horizontal = 8.dp)) {
-        Row {
-            Text(label, Modifier.weight(1f), style = MaterialTheme.typography.labelMedium, color = Color.White)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
+            if (onAuto != null) {
+                Text(
+                    "Auto",
+                    Modifier
+                        .padding(start = 8.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(role = Role.Button, onClickLabel = "Set $label automatically", onClick = onAuto)
+                        .background(Color.White.copy(alpha = 0.16f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White,
+                )
+            }
+            Spacer(Modifier.weight(1f))
             Text(valueText, style = MaterialTheme.typography.labelMedium, color = Color.White)
         }
         Box(Modifier.padding(vertical = 4.dp)) {
@@ -94,7 +105,7 @@ fun BoxScope.Toast(message: String, backdrop: Backdrop, action: String? = null, 
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(top = 68.dp, start = 16.dp, end = 16.dp)
             .widthIn(max = 420.dp)
-            .glass(backdrop, 26.dp, OptiqColors.Ink.copy(alpha = 0.82f))
+            .glass(backdrop, 26.dp, OptiqColors.Surface.copy(alpha = 0.95f))
             .padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -113,7 +124,7 @@ fun BoxScope.DiscardDialog(backdrop: Backdrop, onDiscard: () -> Unit, onKeep: ()
             .align(Alignment.Center)
             .padding(24.dp)
             .widthIn(max = 380.dp)
-            .glass(backdrop, 32.dp, OptiqColors.Ink.copy(alpha = 0.9f))
+            .glass(backdrop, 32.dp, OptiqColors.Surface.copy(alpha = 0.97f))
             .padding(22.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

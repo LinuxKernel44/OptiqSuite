@@ -11,6 +11,7 @@ object SuiteLink {
     const val EDITOR_PACKAGE = "io.github.linuxkernel44.optiqeditor"
     const val CAMERA_PACKAGE = "io.github.linuxkernel44.optiqcamera"
     const val ACTION_LIBRARY = "io.github.linuxkernel44.optiq.LIBRARY"
+    const val ACTION_MODELS = "io.github.linuxkernel44.optiq.MODELS"
 
     fun editIntent(uri: Uri, mimeType: String): Intent =
         Intent(Intent.ACTION_EDIT)
@@ -30,6 +31,14 @@ object SuiteLink {
     /** Returns false when OptiqEditor is not installed or has no library yet. */
     fun openLibrary(context: Context): Boolean = try {
         context.startActivity(Intent(ACTION_LIBRARY).setPackage(EDITOR_PACKAGE))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+    /** Opens the screen where AI models are added. Returns false when OptiqEditor cannot show it. */
+    fun openModels(context: Context): Boolean = try {
+        context.startActivity(Intent(ACTION_MODELS).setPackage(EDITOR_PACKAGE))
         true
     } catch (_: ActivityNotFoundException) {
         false

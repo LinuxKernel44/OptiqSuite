@@ -20,7 +20,7 @@ data class Document(val uri: String, val video: Boolean) : Serializable
  * [openLibrary] starts in the library, and leaving the library then closes the editor.
  */
 @Composable
-fun EditorApp(incoming: Document?, openLibrary: Boolean, onClose: () -> Unit) {
+fun EditorApp(incoming: Document?, openLibrary: Boolean, openModels: Boolean, onClose: () -> Unit) {
     var document by rememberSaveable { mutableStateOf(incoming) }
     val photo: PhotoViewModel = viewModel()
     val video: VideoViewModel = viewModel()
@@ -31,14 +31,16 @@ fun EditorApp(incoming: Document?, openLibrary: Boolean, onClose: () -> Unit) {
     }
     var library by rememberSaveable { mutableStateOf(openLibrary) }
     val current = document
+    var models by rememberSaveable { mutableStateOf(openModels) }
     when {
+        models -> ModelsScreen(onBack = { if (openModels) onClose() else models = false })
         current == null && library -> LibraryScreen(
             onOpen = { document = it },
             onBack = { if (openLibrary) onClose() else library = false },
         )
-        current == null -> HomeScreen(onOpen = { document = it }, onLibrary = { library = true })
+        current == null -> HomeScreen(onOpen = { document = it }, onLibrary = { library = true }, onModels = { models = true })
         current.video -> VideoScreen(video, Uri.parse(current.uri), onLeave = leave)
-        else -> PhotoScreen(photo, Uri.parse(current.uri), onLeave = leave)
+        else -> PhotoScreen(photo, Uri.parse(current.uri), onModels = { models = true }, onLeave = leave)
     }
 }
 

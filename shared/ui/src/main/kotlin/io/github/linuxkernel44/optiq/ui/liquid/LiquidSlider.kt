@@ -1,6 +1,7 @@
 // From AndroidLiquidGlass by Kyant (Apache-2.0), adapted for Optiq Suite.
 package io.github.linuxkernel44.optiq.ui.liquid
 
+import io.github.linuxkernel44.optiq.ui.OptiqColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -61,7 +62,7 @@ fun LiquidSlider(
     label: String = "",
     onValueChangeFinished: () -> Unit = {}
 ) {
-    val accentColor = Color(0xFF2EF2D0)
+    val accentColor = OptiqColors.Accent
     val trackColor = Color.White.copy(alpha = 0.24f)
     val originFraction = ((origin - valueRange.start) / (valueRange.endInclusive - valueRange.start)).fastCoerceIn(0f, 1f)
 

@@ -18,3 +18,14 @@ Third-party work included in this repository and in the apps:
   Vendored, unmodified, in third_party/LibRaw (see UPSTREAM.md and COPYRIGHT there).
   It contains code from dcraw.c by Dave Coffin, and DCB demosaic and FBDD denoise,
   Copyright (C) 2010 Jacek Gozdz, under a BSD 3-clause license.
+- llama.cpp 1.2.0 and ggml, and whisper.cpp 1.9.6, Copyright (c) 2023-2026 The ggml
+  authors, MIT License. https://github.com/ggml-org/llama.cpp
+  https://github.com/ggml-org/whisper.cpp
+  Unmodified git submodules in third_party. llama.cpp's image reading uses stb_image and
+  miniaudio, both public domain.
+- KleidiAI by Arm, Apache-2.0, fetched by llama.cpp's build.
+  https://github.com/ARM-software/kleidiai
+- The LLVM OpenMP runtime from the Android NDK, Apache-2.0 with LLVM exception.
+
+AI models are not part of the apps. OptiqEditor downloads them from Hugging Face when asked:
+Qwen3.5 2B and 4B by the Qwen team (Apache-2.0), and Whisper base.en by OpenAI (MIT).

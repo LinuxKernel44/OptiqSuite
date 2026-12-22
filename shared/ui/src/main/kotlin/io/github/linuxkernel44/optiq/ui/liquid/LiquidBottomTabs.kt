@@ -1,6 +1,7 @@
 // From AndroidLiquidGlass by Kyant (Apache-2.0), adapted for Optiq Suite.
 package io.github.linuxkernel44.optiq.ui.liquid
 
+import io.github.linuxkernel44.optiq.ui.OptiqColors
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.EaseOut
 import androidx.compose.animation.core.spring
@@ -66,7 +67,7 @@ fun LiquidBottomTabs(
     val isLightTheme = false
     val accentColor =
         if (isLightTheme) Color(0xFF0088FF)
-        else Color(0xFF2EF2D0)
+        else OptiqColors.Accent
     val containerColor =
         if (isLightTheme) Color(0xFFFAFAFA).copy(0.4f)
         else Color(0xFF121212).copy(0.4f)

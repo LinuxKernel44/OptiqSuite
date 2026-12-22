@@ -257,6 +257,48 @@ class CameraEngine(private val context: Context) {
 
     fun zoomBy(factor: Float) = post { applyZoom(_state.value.zoom * factor) }
 
+    /** A video mode asked for, chosen once the camera that will record has said what it offers. */
+    private var pendingVideo: VideoChoice? = null
+
+    /** Changes several settings and reopens the camera once. Not while recording. */
+    fun apply(setup: Setup) = post {
+        val before = _state.value
+        if (before.recordingSince != null || before.startingRecording) return@post
+        val mode = setup.mode ?: before.mode
+        val flash = setup.flash ?: if (mode != before.mode) FlashMode.OFF else before.flash
+        _state.update {
+            // Video has no automatic flash, only a light that is on or off.
+            it.copy(mode = mode, raw = setup.raw ?: it.raw, flash = if (mode == CaptureMode.VIDEO && flash == FlashMode.AUTO) FlashMode.OFF else flash)
+        }
+        useLensList()
+        val wasFront = before.lens?.front == true
+        val front = setup.front ?: wasFront
+        val state = _state.value
+        val zoom = setup.zoom ?: ZoomChoice.ONE.takeIf { front != wasFront }
+        if (zoom != null) {
+            Setup.pickLens(state.lenses, front, zoom)?.let { lens -> _state.update { it.copy(lens = lens, zoom = lens.zoom) } }
+        }
+        setup.stops?.let { stops ->
+            val step = state.limits.evStep
+            if (step > 0f) {
+                val ev = Math.round(stops / step).coerceIn(state.limits.ev.first, state.limits.ev.last)
+                // Compensation only works while exposure is automatic.
+                _state.update { it.copy(manual = it.manual.copy(iso = null, shutterNs = null, ev = ev)) }
+            }
+        }
+        setup.shutterNs?.let { wanted ->
+            val limits = state.limits
+            // Only worth it when the camera is exposing longer: the sensitivity makes up the difference.
+            if (limits.exposure && metered.iso > 0 && metered.shutterNs > wanted) {
+                val shutter = wanted.coerceIn(limits.shutterNs.first, limits.shutterNs.last)
+                val iso = (metered.iso * (metered.shutterNs.toDouble() / shutter)).toInt().coerceIn(limits.iso.first, limits.iso.last)
+                _state.update { it.copy(manual = it.manual.copy(iso = iso, shutterNs = shutter, ev = 0)) }
+            }
+        }
+        pendingVideo = setup.video.takeIf { mode == CaptureMode.VIDEO }
+        restart()
+    }
+
     fun consumeMessage() {
         _state.update { it.copy(message = null) }
     }
@@ -408,6 +450,11 @@ class CameraEngine(private val context: Context) {
             applyCommon(builder)
             repeat()
             _state.update { it.copy(ready = true) }
+            pendingVideo?.let { choice ->
+                pendingVideo = null
+                Setup.pickQuality(_state.value.videoQualities, choice)?.let(::setVideoQuality)
+                    ?: _state.update { it.copy(message = "This camera has no such video mode") }
+            }
         }
     }
 

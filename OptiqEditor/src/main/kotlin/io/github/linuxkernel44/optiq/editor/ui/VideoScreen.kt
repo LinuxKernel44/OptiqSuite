@@ -140,8 +140,8 @@ fun VideoScreen(model: VideoViewModel, uri: Uri, onLeave: () -> Unit) {
                 if (state.muted) "Sound removed. Keep sound" else "Sound kept. Remove sound",
                 model::toggleMute,
                 selected = state.muted,
-                color = OptiqColors.Sun,
-                ink = OptiqColors.OnSun,
+                color = OptiqColors.Accent,
+                ink = OptiqColors.OnAccent,
             )
             if (state.exporting) {
                 Pill("Cancel ${state.progress}%", model::cancelExport)

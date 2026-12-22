@@ -1,6 +1,7 @@
 // From AndroidLiquidGlass by Kyant (Apache-2.0), adapted for Optiq Suite.
 package io.github.linuxkernel44.optiq.ui.liquid
 
+import io.github.linuxkernel44.optiq.ui.OptiqColors
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -52,8 +53,7 @@ fun LiquidToggle(
 ) {
     val isLightTheme = false
     val accentColor =
-        if (isLightTheme) Color(0xFF2EF2D0)
-        else Color(0xFF17B89C)
+        OptiqColors.Accent
     val trackColor =
         if (isLightTheme) Color(0xFF787878).copy(0.2f)
         else Color(0xFF787880).copy(0.36f)

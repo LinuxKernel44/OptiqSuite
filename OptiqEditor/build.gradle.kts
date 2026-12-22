@@ -18,8 +18,8 @@ android {
         applicationId = "io.github.linuxkernel44.optiqeditor"
         minSdk = 31
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.2.1"
+        versionCode = 5
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         androidResources.localeFilters += "en"
     }
@@ -59,11 +59,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { compose = true }
+    packaging {
+        jniLibs {
+            // ggml picks its CPU library by looking through the folder of native libraries.
+            useLegacyPackaging = true
+            // Part of whisper.cpp that nothing here uses.
+            excludes += "**/libparakeet.so"
+        }
+    }
 }
 
 dependencies {
     implementation(project(":shared:ui"))
     implementation(project(":shared:common"))
+    implementation(project(":shared:ai"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

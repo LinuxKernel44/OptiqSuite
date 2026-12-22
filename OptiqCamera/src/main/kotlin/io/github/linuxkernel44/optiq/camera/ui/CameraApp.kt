@@ -32,7 +32,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -87,7 +86,7 @@ fun CameraApp(model: CameraViewModel) {
 @Composable
 private fun PermissionScreen(onAllow: () -> Unit, onSettings: () -> Unit, showSettings: Boolean) {
     Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(OptiqColors.Violet, OptiqColors.Ink))),
+        Modifier.fillMaxSize().background(OptiqColors.Black),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -129,6 +128,17 @@ private fun CameraScreen(model: CameraViewModel) {
     var countdown by remember { mutableIntStateOf(0) }
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     var showReport by remember { mutableStateOf(false) }
+    var viewfinder by remember { mutableStateOf<PreviewView?>(null) }
+    val aiState by model.ai.state.collectAsStateWithLifecycle()
+    // Settings asked for out loud are applied as soon as they are understood.
+    LaunchedEffect(aiState.spoken) {
+        aiState.spoken?.let { spoken ->
+            engine.apply(spoken.setup)
+            spoken.timerSeconds?.let { timerSeconds = it }
+            spoken.grid?.let { showGrid = it }
+            model.ai.consumeSpoken()
+        }
+    }
 
     // Icons turn to stay upright when the screen itself does not rotate.
     val target = remember { mutableFloatStateOf(0f) }
@@ -189,14 +199,14 @@ private fun CameraScreen(model: CameraViewModel) {
     }
 
     val backdrop = rememberLayerBackdrop()
-    Box(Modifier.fillMaxSize().background(OptiqColors.Ink)) {
+    Box(Modifier.fillMaxSize().background(OptiqColors.Black)) {
         Box(
             Modifier
                 .fillMaxSize()
                 .layerBackdrop(backdrop)
-                .background(Brush.verticalGradient(listOf(OptiqColors.Violet, OptiqColors.Ink))),
+                .background(OptiqColors.Black),
         ) {
-            Viewfinder(engine, state, landscape, displayDegrees, showGrid, showLevel, assist)
+            Viewfinder(engine, state, landscape, displayDegrees, showGrid, showLevel, assist) { viewfinder = it }
         }
         if (blink) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
 
@@ -228,6 +238,17 @@ private fun CameraScreen(model: CameraViewModel) {
                     Toast.makeText(context, "Install the latest OptiqEditor to see your library", Toast.LENGTH_LONG).show()
                 }
             },
+        )
+
+        AiControls(
+            state = aiState,
+            camera = state,
+            ai = model.ai,
+            engine = engine,
+            backdrop = backdrop,
+            landscape = landscape,
+            iconRotation = iconRotation,
+            frame = { viewfinder?.let { uprightFrame(it, (orientation + displayDegrees) % 360) } },
         )
 
         if (countdown > 0) {

@@ -111,14 +111,14 @@ fun BoxScope.CameraControls(
                 FlashMode.AUTO -> OptiqIcons.FlashAuto
                 FlashMode.ON -> OptiqIcons.FlashOn
             }
-            RoundButton(icon, state.flash.label, engine::cycleFlash, selected = state.flash != FlashMode.OFF, color = OptiqColors.Sun, ink = OptiqColors.OnSun, rotation = turn)
+            RoundButton(icon, state.flash.label, engine::cycleFlash, selected = state.flash != FlashMode.OFF, color = OptiqColors.Accent, ink = OptiqColors.OnAccent, rotation = turn)
         }
         Box(contentAlignment = Alignment.BottomEnd) {
             RoundButton(OptiqIcons.Timer, if (timerSeconds == 0) "Self-timer off" else "Self-timer $timerSeconds seconds", onCycleTimer, selected = timerSeconds > 0, rotation = turn)
             if (timerSeconds > 0) {
                 Text(
                     "$timerSeconds",
-                    turn.clip(CircleShape).background(OptiqColors.Ink).padding(horizontal = 5.dp),
+                    turn.clip(CircleShape).background(OptiqColors.Black).padding(horizontal = 5.dp),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
                 )
@@ -146,7 +146,7 @@ fun BoxScope.CameraControls(
         }
         // Zoom reached by pinching that matches none of the buttons.
         if (lenses.none { it.cameraId == state.lens?.cameraId && abs(state.zoom - it.zoom) < 0.05f }) {
-            LensButton(Geometry.zoomLabel(state.zoom), selected = true, enabled = true, color = OptiqColors.Sun, turn = turn) {
+            LensButton(Geometry.zoomLabel(state.zoom), selected = true, enabled = true, color = OptiqColors.Accent, turn = turn) {
                 state.lens?.let(engine::selectLens)
             }
         }
@@ -154,13 +154,13 @@ fun BoxScope.CameraControls(
 
     val qualityButtons: @Composable () -> Unit = {
         state.videoQualities.forEach { quality ->
-            Pill(quality.label, { engine.setVideoQuality(quality) }, selected = quality == state.videoQuality, color = OptiqColors.Sun, ink = OptiqColors.OnSun)
+            Pill(quality.label, { engine.setVideoQuality(quality) }, selected = quality == state.videoQuality, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
         }
     }
 
     val formatButtons: @Composable () -> Unit = {
-        Pill("JPEG", { engine.setRaw(false) }, selected = !state.raw, color = OptiqColors.Sun, ink = OptiqColors.OnSun)
-        Pill("RAW + JPEG", { engine.setRaw(true) }, selected = state.raw, color = OptiqColors.Sun, ink = OptiqColors.OnSun)
+        Pill("JPEG", { engine.setRaw(false) }, selected = !state.raw, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
+        Pill("RAW + JPEG", { engine.setRaw(true) }, selected = state.raw, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
     }
     // What gets written: the video mode, or the photo format where the camera can do RAW.
     val hasOutputChoice = state.mode == CaptureMode.VIDEO || state.rawAvailable
@@ -225,7 +225,7 @@ fun BoxScope.CameraControls(
                     .windowInsetsPadding(safe)
                     .padding(start = LeftRail, end = RightRail, bottom = 8.dp)
                     .widthIn(max = 520.dp)
-                    .glass(backdrop, 30.dp, OptiqColors.Ink.copy(alpha = 0.55f))
+                    .glass(backdrop, 30.dp, OptiqColors.Black.copy(alpha = 0.55f))
                     .padding(8.dp),
             )
         }
@@ -272,7 +272,7 @@ fun BoxScope.CameraControls(
                             .then(if (recording) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier),
                         selected = state.mode == mode,
                         color = Color.White,
-                        ink = OptiqColors.Ink,
+                        ink = OptiqColors.Black,
                         enabled = !recording,
                     )
                 }
@@ -328,7 +328,7 @@ private fun LensButton(label: String, selected: Boolean, enabled: Boolean, color
             .semantics { contentDescription = "Zoom $label" },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, turn, style = MaterialTheme.typography.labelLarge, color = if (selected) OptiqColors.Ink else Color.White)
+        Text(label, turn, style = MaterialTheme.typography.labelLarge, color = if (selected) OptiqColors.Black else Color.White)
     }
 }
 
@@ -444,7 +444,7 @@ fun BoxScope.ReportDialog(backdrop: Backdrop, onDismiss: () -> Unit, onShare: ()
             .align(Alignment.Center)
             .padding(24.dp)
             .widthIn(max = 400.dp)
-            .glass(backdrop, 32.dp, OptiqColors.Ink.copy(alpha = 0.86f))
+            .glass(backdrop, 32.dp, OptiqColors.Black.copy(alpha = 0.86f))
             .clickable(interactionSource = null, indication = null, onClick = {})
             .verticalScroll(rememberScrollState())
             .padding(22.dp),

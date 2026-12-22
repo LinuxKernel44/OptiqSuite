@@ -9,10 +9,36 @@ a Liquid Glass interface. The reference phone is the OnePlus 15.
 Signed APKs are on the [Releases](https://github.com/LinuxKernel44/OptiqSuite/releases) page.
 Requires Android 12 or later; full glass refraction needs Android 13 or later.
 
-## What works in v0.2
+## What works in v0.3
 
-**There are no AI features yet.** What each phone camera offers to other apps varies, and
-controls the camera does not support are left out.
+The AI runs on the phone: nothing you shoot or say is sent anywhere. What each phone camera
+offers to other apps varies, and controls the camera does not support are left out.
+
+### AI
+
+The models and the engine live in OptiqEditor, so **OptiqCamera needs OptiqEditor installed for
+its AI tools**. Add a model from **AI models** on the editor's home screen: download it there, or
+import the files if you already have them.
+
+| Model | Download | For |
+| --- | --- | --- |
+| Light (Qwen 3.5 2B) | 1.9 GB | Phones with 8 GB of memory or more |
+| Max (Qwen 3.5 4B) | 3.4 GB | Phones with 12 GB or more |
+| Voice (Whisper base.en) | 59 MB | Speaking instead of typing, in English |
+
+- **Scene advisor** (camera): looks at the viewfinder, gives a framing or lighting tip and offers
+  settings to apply, such as a lens, RAW, exposure compensation or a fast shutter.
+- **Voice setup** (camera): say what you want to shoot, for example "slow motion of my dog".
+- **Auto grade** and per-slider **Auto** (editor): corrections measured from the photo; a model
+  tells it what the scene is, so that nights stay dark and sunsets stay warm.
+- **Describe the look** (editor): type or say "warmer", "black and white", "more detail in the
+  shadows", and the sliders move. Everything stays adjustable and can be undone.
+
+Without a model, Auto grade and the slider Auto buttons still work.
+
+On a Galaxy S10 with the Light model, the first answer takes about 10 seconds more for loading;
+reading a picture then takes 15 to 25 seconds and a typed request about 10. Newer phones are
+faster.
 
 OptiqCamera:
 - Full-resolution JPEG photos, or RAW (DNG) plus JPEG
@@ -35,6 +61,7 @@ OptiqEditor:
 - RAW development with LibRaw: DNG, CR3, NEF, ARW and other formats
 - Rotate, mirror, undo and redo, compare with original, neutral viewing surround
 - JPEG export that keeps the capture metadata
+- AI tools (see above)
 - Library of the suite's shots and exports, with star ratings, filters and sharing
 - Video: trim, remove audio, export (the color tools apply to photos only)
 
@@ -50,20 +77,22 @@ Both apps have dedicated portrait and landscape layouts.
 - On the OnePlus 15, 4K 120 fps clips lose some frames: up to 5% in tests.
 - Star ratings are kept inside OptiqEditor and are lost if it is uninstalled.
 - To see camera shots in the library, OptiqEditor asks for access to photos and videos.
+- The AI can be wrong. A small model sometimes names a scene badly or misses part of a request.
+- Internet access is used only to download models you ask for.
 
 ## Roadmap
 
 | Version | Content |
 | --- | --- |
-| v0.3 | On-device model manager, scene advisor, voice setup, AI color grading, per-slider AI, chat editing |
 | v0.4 | Framing coach, best-shot culling, masks, layers, object erase, restore and upscale |
 | v0.5 | Pro video tools, multitrack timeline |
 | v0.6 | Computational capture modes, looks round-trip, batch, subtitles, beat cuts, client delivery |
 | v1.0 | Personal style AI, OnePlus 15 tuning |
 
-AI will run on the phone (llama.cpp plus dedicated vision models).
-
 ## Building
+
+Clone with the submodules (`git clone --recursive`, or `git submodule update --init` afterwards).
+The first native build downloads Arm's KleidiAI.
 
 JDK 17, Android SDK 37, NDK 29.0.14206865 and CMake 3.31.6 are required. Set `sdk.dir` in `local.properties`, then:
 

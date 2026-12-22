@@ -62,11 +62,11 @@ fun Pill(
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     enabled: Boolean = true,
-    color: Color = OptiqColors.Mint,
-    ink: Color = OptiqColors.OnMint,
+    color: Color = Color.White,
+    ink: Color = OptiqColors.Black,
     icon: ImageVector? = null,
 ) {
-    val background = if (selected) color else Color.White.copy(alpha = 0.16f)
+    val background = if (selected) color else Color.White.copy(alpha = 0.12f)
     val content = if (selected) ink else Color.White
     Row(
         modifier
@@ -97,8 +97,8 @@ fun RoundButton(
     size: Dp = 48.dp,
     selected: Boolean = false,
     enabled: Boolean = true,
-    color: Color = OptiqColors.Mint,
-    ink: Color = OptiqColors.OnMint,
+    color: Color = Color.White,
+    ink: Color = OptiqColors.Black,
     rotation: Modifier = Modifier,
 ) {
     Box(
@@ -106,8 +106,8 @@ fun RoundButton(
             .size(size)
             .alpha(if (enabled) 1f else 0.45f)
             .clip(CircleShape)
-            .background(if (selected) color else Color.White.copy(alpha = 0.16f))
-            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+            .background(if (selected) color else Color.White.copy(alpha = 0.12f))
+            .border(1.dp, OptiqColors.Hairline, CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,

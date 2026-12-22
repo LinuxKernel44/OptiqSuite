@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Exported for OptiqCamera. The service itself checks that the caller has our signature. -->
+        <service
+            android:name=".AiService"
+            android:exported="true"
+            android:process=":ai" />
+    </application>
+</manifest>

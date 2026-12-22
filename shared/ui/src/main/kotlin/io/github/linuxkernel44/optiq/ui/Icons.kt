@@ -43,5 +43,11 @@ object OptiqIcons {
     val Play = stroke("play", "M8 5l11 7l-11 7z")
     val Pause = stroke("pause", "M8 5v14M16 5v14")
     val Sound = stroke("sound", "M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6M18.500 6.500a8 8 0 0 1 0 11")
+    val Sparkle = stroke("sparkle", "M11 4l1.800 5.200L18 11l-5.200 1.800L11 18l-1.800-5.200L4 11l5.200-1.800zM18.500 3v4M16.500 5h4")
+    val Mic = stroke("mic", "M12 4a3 3 0 0 0-3 3v4a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4M8 21h8")
+    val Stop = stroke("stop", "M7 7h10v10H7z")
+    val Send = stroke("send", "M5 12h13M13 6l6 6l-6 6")
+    val Camera = stroke("camera", "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.500 3.500 0 1 0 0.010 0")
+    val Chevron = stroke("chevron", "M9 5l7 7l-7 7")
     val Muted = stroke("muted", "M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6")
 }

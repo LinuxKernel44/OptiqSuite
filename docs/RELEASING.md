@@ -20,10 +20,11 @@ backup of both: without them, installed apps can never be updated.
 ## Steps
 
 1. Raise `versionCode` and `versionName` in both apps' `build.gradle.kts`.
-2. `./gradlew testDebugUnitTest lintRelease assembleRelease`
+2. `git submodule update --init`, then `./gradlew testDebugUnitTest lintRelease assembleRelease`
 3. Run `apksigner verify --print-certs` on both APKs and check the certificate
    digest against the one below.
-4. Install the release APKs on a device and try capture, photo export and video export.
+4. Install the release APKs on a device and try capture, photo export, video export and,
+   with a model installed, the AI tools from both apps.
    Minification can break things that debug builds do not show.
 5. Tag, then publish both APKs with their SHA-256 checksums as a GitHub release.
 

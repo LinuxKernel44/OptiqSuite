@@ -21,7 +21,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = transparent, navigationBarStyle = transparent)
         val incoming = documentFrom(intent)
         val openLibrary = intent.action == SuiteLink.ACTION_LIBRARY
-        setContent { OptiqTheme { EditorApp(incoming, openLibrary, onClose = ::finish) } }
+        val openModels = intent.action == SuiteLink.ACTION_MODELS
+        setContent { OptiqTheme { EditorApp(incoming, openLibrary, openModels, onClose = ::finish) } }
     }
 
     /** A photo or video handed over by OptiqCamera, a gallery or a share sheet. */

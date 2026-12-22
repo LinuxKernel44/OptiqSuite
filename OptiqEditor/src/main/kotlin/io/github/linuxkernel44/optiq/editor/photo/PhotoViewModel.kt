@@ -8,7 +8,14 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.linuxkernel44.optiq.common.AiClient
+import io.github.linuxkernel44.optiq.common.AiContract
+import io.github.linuxkernel44.optiq.common.AiException
+import io.github.linuxkernel44.optiq.common.AiRequest
+import io.github.linuxkernel44.optiq.common.VoiceRecorder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -19,6 +26,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 data class PhotoState(
@@ -39,6 +47,19 @@ data class PhotoState(
     val presets: List<String> = emptyList(),
     val scope: Scope? = null,
     val scopeImage: ImageBitmap? = null,
+    val ai: AiPanel = AiPanel(),
+)
+
+/** The state of the AI tools. [tier] is null while no vision model is installed. */
+data class AiPanel(
+    val tier: String? = null,
+    val voice: Boolean = false,
+    /** What the AI is doing, shown with a way to stop it. */
+    val busy: String? = null,
+    val reply: String? = null,
+    /** The typed or spoken request. */
+    val wish: String = "",
+    val listening: Boolean = false,
 )
 
 private data class Frame(val adjustments: Adjustments, val scope: Scope?)
@@ -55,6 +76,10 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Only touched on the render thread. */
     private val lutCache = mutableMapOf<String, CubeLut>()
+
+    private val ai = AiClient(application, host = application.packageName)
+    private val recorder = VoiceRecorder()
+    private var aiJob: Job? = null
 
     private var history = History(Adjustments())
     private var exportedAdjustments = Adjustments()
@@ -77,6 +102,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun open(uri: Uri) {
         if (_state.value.uri == uri) return
+        cancelAi()
         loaded.value = false
         history = History(Adjustments())
         exportedAdjustments = Adjustments()
@@ -113,6 +139,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Forgets the open photo, so that opening it again starts clean. */
     fun reset() {
+        cancelAi()
         loaded.value = false
         _state.value = PhotoState()
     }
@@ -292,6 +319,129 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Models can be added or removed while the editor is open. */
+    fun refreshAi() {
+        viewModelScope.launch {
+            val status = ai.status()
+            updateAi { it.copy(tier = status?.tier, voice = status?.voice == true) }
+        }
+    }
+
+    fun type(wish: String) = updateAi { it.copy(wish = wish) }
+
+    /** Balances tone and color from the photo itself; a model, when there is one, says what the scene is. */
+    fun autoGrade() = runAi {
+        val original = original() ?: return@runAi
+        var scene: String? = null
+        if (_state.value.ai.tier != null) {
+            updateAi { it.copy(busy = "Looking at the photo") }
+            scene = AiEdit.scene(
+                ai.generate(
+                    AiRequest(AiEdit.SCENE_SYSTEM, "Which scene is this?", original.jpeg, AiEdit.SCENE_GRAMMAR, 20),
+                    ::stage,
+                ),
+            )
+        }
+        val auto = withContext(Dispatchers.Default) { AutoAdjust.measure(original.pixels, AiEdit.mood(scene)) }
+        apply { current -> AiSlider.entries.filter { it != AiSlider.VIGNETTE }.fold(current) { edited, slider -> slider.write(edited, slider.read(auto)) } }
+        val seen = scene?.takeIf { it != "other" }?.let { " for this $it photo" }.orEmpty()
+        updateAi { it.copy(reply = if (auto == Adjustments()) "This one is already well balanced." else "Balanced light and color$seen.") }
+    }
+
+    /** Sets one slider to what measuring the photo suggests. No model is involved. */
+    fun autoSlider(slider: AiSlider) = runAi {
+        val original = original() ?: return@runAi
+        val auto = withContext(Dispatchers.Default) { AutoAdjust.measure(original.pixels) }
+        apply { slider.write(it, slider.read(auto)) }
+    }
+
+    /** Edits the photo the way the words ask. */
+    fun wish(words: String = _state.value.ai.wish) {
+        if (words.isBlank()) return
+        runAi { follow(words.trim()) }
+    }
+
+    private suspend fun follow(words: String) {
+        updateAi { it.copy(busy = "Thinking", wish = words) }
+        val answer = AiEdit.parse(ai.generate(AiRequest(AiEdit.SYSTEM, "request: ${words.take(300)}", grammar = AiEdit.GRAMMAR, maxTokens = 220), ::stage))
+        apply { answer.applyTo(it) }
+        updateAi { it.copy(reply = answer.reply.ifEmpty { if (answer.moves.isEmpty()) "Nothing to change for that." else "Done." }) }
+    }
+
+    /** Starts listening, or ends the recording so that it gets understood. */
+    fun speak() {
+        if (_state.value.ai.listening) {
+            recorder.stop()
+            return
+        }
+        runAi {
+            updateAi { it.copy(listening = true, busy = "Listening. Tap the microphone when done.") }
+            val sound = try {
+                recorder.record()
+            } finally {
+                updateAi { it.copy(listening = false) }
+            } ?: throw AiException("The microphone is not available")
+            updateAi { it.copy(busy = "Listening back") }
+            val words = ai.transcribe(sound, ::stage)
+            if (words.isBlank()) throw AiException("No words were heard")
+            follow(words)
+        }
+    }
+
+    fun cancelAi() {
+        recorder.stop()
+        aiJob?.cancel()
+        aiJob = null
+        updateAi { it.copy(busy = null, listening = false) }
+    }
+
+    private fun runAi(task: suspend () -> Unit) {
+        if (aiJob?.isActive == true || !loaded.value) return
+        aiJob = viewModelScope.launch {
+            updateAi { it.copy(reply = null) }
+            try {
+                task()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AiException) {
+                updateAi { it.copy(reply = e.message) }
+            } catch (e: Exception) {
+                Log.e("OptiqEditor", "The AI tool failed", e)
+                updateAi { it.copy(reply = "That did not work") }
+            }
+            updateAi { it.copy(busy = null, listening = false) }
+        }
+    }
+
+    private fun stage(stage: Int) = updateAi {
+        it.copy(
+            busy = when (stage) {
+                AiContract.STAGE_LOADING -> "Loading the model. The first time takes a while."
+                AiContract.STAGE_SEEING -> "Looking at the photo"
+                AiContract.STAGE_LISTENING -> "Listening back"
+                else -> "Thinking"
+            },
+        )
+    }
+
+    private fun updateAi(change: (AiPanel) -> AiPanel) = _state.update { it.copy(ai = change(it.ai)) }
+
+    private class Original(val pixels: IntArray, val jpeg: ByteArray)
+
+    /** The photo without any edit but its framing, small: enough to measure and to show the model. */
+    private suspend fun original(): Original? {
+        if (!loaded.value) return null
+        val framing = _state.value.adjustments.geometryOnly()
+        val full = withContext(renderThread) { previewRenderer.render(framing) }
+        return withContext(Dispatchers.Default) {
+            val scale = AI_EDGE.toFloat() / maxOf(full.width, full.height)
+            val small = Bitmap.createScaledBitmap(full, (full.width * scale).toInt().coerceAtLeast(1), (full.height * scale).toInt().coerceAtLeast(1), true)
+            val pixels = IntArray(small.width * small.height).also { small.getPixels(it, 0, small.width, 0, 0, small.width, small.height) }
+            val jpeg = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+            Original(pixels, jpeg)
+        }
+    }
+
     private fun publishHistory() = _state.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
 
     private fun report(message: String, cause: Throwable) {
@@ -300,11 +450,14 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        recorder.stop()
+        ai.close()
         executor.execute { previewRenderer.release() }
         executor.shutdown()
     }
 
     private companion object {
         const val PREVIEW_EDGE = 1600
+        const val AI_EDGE = 448
     }
 }
