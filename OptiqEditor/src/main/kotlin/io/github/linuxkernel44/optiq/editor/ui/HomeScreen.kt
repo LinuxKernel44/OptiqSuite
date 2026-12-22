@@ -65,13 +65,17 @@ import kotlinx.coroutines.withContext
 private data class Export(val uri: Uri, val video: Boolean, val added: Long)
 
 @Composable
-fun HomeScreen(onOpen: (Document) -> Unit) {
+fun HomeScreen(onOpen: (Document) -> Unit, onLibrary: () -> Unit) {
     val context = LocalContext.current
     val photoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onOpen(Document(uri.toString(), video = false))
     }
     val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) onOpen(Document(uri.toString(), video = true))
+    }
+
+    val rawPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onOpen(Document(uri.toString(), video = false))
     }
 
     var visits by remember { mutableIntStateOf(0) }
@@ -89,6 +93,9 @@ fun HomeScreen(onOpen: (Document) -> Unit) {
                 Text("OptiqEditor", style = MaterialTheme.typography.headlineMedium, color = Color.White)
                 Text("Your originals are never changed. Every export is a new file.", style = MaterialTheme.typography.bodyLarge, color = Color.White)
                 Pill("Open a photo", { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, Modifier.fillMaxWidth(), selected = true, icon = OptiqIcons.Photo)
+                // Many RAW formats are not listed as photos by the system, hence the file picker.
+                Pill("Open a RAW file", { rawPicker.launch(arrayOf("*/*")) }, Modifier.fillMaxWidth())
+                Pill("Library", onLibrary, Modifier.fillMaxWidth())
                 Pill("Open a video", { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }, Modifier.fillMaxWidth(), icon = OptiqIcons.Video)
                 Pill("Open OptiqCamera", {
                     if (!SuiteLink.openCamera(context)) Toast.makeText(context, "OptiqCamera is not installed", Toast.LENGTH_LONG).show()

@@ -121,6 +121,11 @@ private fun CameraScreen(model: CameraViewModel) {
     var showGrid by rememberSaveable { mutableStateOf(true) }
     var showLevel by rememberSaveable { mutableStateOf(true) }
     var timerSeconds by rememberSaveable { mutableIntStateOf(0) }
+    var pro by rememberSaveable { mutableStateOf(false) }
+    var peaking by rememberSaveable { mutableStateOf(false) }
+    var zebras by rememberSaveable { mutableStateOf(false) }
+    var histogram by rememberSaveable { mutableStateOf(false) }
+    val assist = AssistOptions(peaking, zebras, histogram)
     var countdown by remember { mutableIntStateOf(0) }
     var countdownJob by remember { mutableStateOf<Job?>(null) }
     var showReport by remember { mutableStateOf(false) }
@@ -191,7 +196,7 @@ private fun CameraScreen(model: CameraViewModel) {
                 .layerBackdrop(backdrop)
                 .background(Brush.verticalGradient(listOf(OptiqColors.Violet, OptiqColors.Ink))),
         ) {
-            Viewfinder(engine, state, landscape, displayDegrees, showGrid, showLevel)
+            Viewfinder(engine, state, landscape, displayDegrees, showGrid, showLevel, assist)
         }
         if (blink) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
 
@@ -204,12 +209,25 @@ private fun CameraScreen(model: CameraViewModel) {
             showGrid = showGrid,
             showLevel = showLevel,
             timerSeconds = timerSeconds,
+            pro = pro,
+            assist = assist,
+            onAssist = {
+                peaking = it.peaking
+                zebras = it.zebras
+                histogram = it.histogram
+            },
+            onTogglePro = { pro = !pro },
             onToggleGrid = { showGrid = !showGrid },
             onToggleLevel = { showLevel = !showLevel },
             onCycleTimer = { timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 } },
             onReport = { showReport = true },
             onShutter = shutter,
             onOpenEditor = openEditor,
+            onOpenLibrary = {
+                if (!SuiteLink.openLibrary(context)) {
+                    Toast.makeText(context, "Install the latest OptiqEditor to see your library", Toast.LENGTH_LONG).show()
+                }
+            },
         )
 
         if (countdown > 0) {

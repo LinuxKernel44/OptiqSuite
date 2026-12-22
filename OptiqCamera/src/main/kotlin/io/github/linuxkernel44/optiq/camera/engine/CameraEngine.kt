@@ -8,6 +8,7 @@ import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraConstrainedHighSpeedCaptureSession
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
@@ -15,13 +16,19 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureFailure
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.DngCreator
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.ColorSpaceTransform
 import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
+import android.hardware.camera2.params.RggbChannelVector
 import android.hardware.camera2.params.SessionConfiguration
 import android.hardware.camera2.params.StreamConfigurationMap
+import android.media.Image
 import android.media.ImageReader
 import android.media.MediaActionSound
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Handler
@@ -32,6 +39,7 @@ import android.util.Log
 import android.util.Range
 import android.util.Size
 import android.view.Surface
+import android.media.ExifInterface
 import io.github.linuxkernel44.optiq.common.SuiteMedia
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -65,7 +73,22 @@ class CameraEngine(private val context: Context) {
     private var request: CaptureRequest.Builder? = null
     private var previewSurface: Surface? = null
     private var reader: ImageReader? = null
+    private var rawReader: ImageReader? = null
     private var info: CameraCharacteristics? = null
+
+    private var normalLenses = emptyList<Lens>()
+    private var rawLenses = emptyList<Lens>()
+
+    /** The last automatic choices, the starting point when a setting is made manual. */
+    private var metered = Metered()
+    private var meteredColors: ColorSpaceTransform? = null
+    private var frames = 0
+
+    private var pendingRawImage: Image? = null
+    private var pendingRawResult: TotalCaptureResult? = null
+    private var pendingName = 0L
+    /** Files of the current shot still to be written. */
+    private var outstanding = 0
 
     private var recorder: MediaRecorder? = null
     private var recordingFile: ParcelFileDescriptor? = null
@@ -75,6 +98,7 @@ class CameraEngine(private val context: Context) {
 
     private val previewCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+            observe(result)
             onPreviewResult?.invoke(result)
         }
     }
@@ -101,6 +125,25 @@ class CameraEngine(private val context: Context) {
         close()
         sound.release()
         thread.quitSafely()
+    }
+
+    private fun observe(result: TotalCaptureResult) {
+        val manual = _state.value.manual
+        // Only automatic values are remembered, so that returning to manual starts from the scene.
+        if (!manual.manualExposure) {
+            metered = metered.copy(
+                iso = result.get(CaptureResult.SENSOR_SENSITIVITY) ?: metered.iso,
+                shutterNs = result.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: metered.shutterNs,
+            )
+        }
+        if (manual.focus == null) {
+            metered = metered.copy(focus = result.get(CaptureResult.LENS_FOCUS_DISTANCE) ?: metered.focus)
+        }
+        if (manual.kelvin == null) {
+            meteredColors = result.get(CaptureResult.COLOR_CORRECTION_TRANSFORM) ?: meteredColors
+        }
+        // A few times a second is enough for the readout.
+        if (frames++ % 8 == 0 && _state.value.metered != metered) _state.update { it.copy(metered = metered) }
     }
 
     // endregion
@@ -131,11 +174,44 @@ class CameraEngine(private val context: Context) {
     fun setMode(mode: CaptureMode) = post {
         if (_state.value.mode == mode || _state.value.recordingSince != null) return@post
         _state.update { it.copy(mode = mode, flash = FlashMode.OFF) }
+        useLensList()
         restart()
     }
 
+    fun setRaw(raw: Boolean) = post {
+        if (_state.value.raw == raw || _state.value.recordingSince != null) return@post
+        _state.update { it.copy(raw = raw) }
+        useLensList()
+        restart()
+    }
+
+    /** RAW and normal shooting offer different lenses; keeps the closest one selected. */
+    private fun useLensList() {
+        val state = _state.value
+        val list = if (state.raw && state.mode == CaptureMode.PHOTO) rawLenses else normalLenses
+        if (list.isEmpty() || list == state.lenses) return
+        val front = state.lens?.front == true
+        val ratio = state.lens?.ratio ?: 1f
+        val closest = list.filter { it.front == front }.ifEmpty { list }.minBy { abs(it.ratio - ratio) }
+        _state.update { it.copy(lenses = list, lens = closest, zoom = closest.zoom) }
+    }
+
     fun setVideoQuality(quality: VideoQuality) = post {
-        if (_state.value.recordingSince == null) _state.update { it.copy(videoQuality = quality) }
+        val state = _state.value
+        if (state.recordingSince != null || quality == state.videoQuality) return@post
+        // High speed needs its own kind of session, with the preview at the video's size.
+        val reopen = quality.highSpeed || state.videoQuality?.highSpeed == true
+        _state.update { it.copy(videoQuality = quality) }
+        if (reopen) restart()
+    }
+
+    fun setManual(change: (Manual, Metered) -> Manual) = post {
+        val next = change(_state.value.manual, metered)
+        _state.update { it.copy(manual = next) }
+        request?.let {
+            applyCommon(it)
+            repeat()
+        }
     }
 
     fun cycleFlash() = post {
@@ -148,7 +224,7 @@ class CameraEngine(private val context: Context) {
         }
         _state.update { it.copy(flash = next) }
         request?.let {
-            applyFlash(it)
+            applyCommon(it)
             repeat()
         }
     }
@@ -174,10 +250,11 @@ class CameraEngine(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     private fun open() {
-        if (_state.value.lenses.isEmpty()) {
-            val lenses = LensCatalog.load(manager)
-            val main = lenses.firstOrNull { !it.front && it.ratio == 1f } ?: lenses.firstOrNull()
-            _state.update { it.copy(lenses = lenses, lens = main, zoom = main?.zoom ?: 1f) }
+        if (normalLenses.isEmpty()) {
+            normalLenses = LensCatalog.load(manager)
+            rawLenses = LensCatalog.loadRaw(manager, normalLenses)
+            val main = normalLenses.firstOrNull { !it.front && it.ratio == 1f } ?: normalLenses.firstOrNull()
+            _state.update { it.copy(lenses = normalLenses, lens = main, zoom = main?.zoom ?: 1f) }
         }
         val lens = _state.value.lens ?: return fail("No camera found on this device", null)
         val characteristics = manager.getCameraCharacteristics(lens.cameraId)
@@ -223,6 +300,9 @@ class CameraEngine(private val context: Context) {
         device = null
         reader?.close()
         reader = null
+        dropRawFrame()
+        rawReader?.close()
+        rawReader = null
         previewSurface?.release()
         previewSurface = null
         request = null
@@ -236,7 +316,6 @@ class CameraEngine(private val context: Context) {
         val characteristics = checkNotNull(info)
         val map = streamMap()
         val video = _state.value.mode == CaptureMode.VIDEO
-        val previewSize = choosePreviewSize(map, if (video) 16f / 9f else 4f / 3f)
         val standard = map.getOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
         val allJpeg = standard + map.getHighResolutionOutputSizes(ImageFormat.JPEG)?.toList().orEmpty()
         val jpegSize = allJpeg
@@ -244,6 +323,18 @@ class CameraEngine(private val context: Context) {
             .ifEmpty { allJpeg }
             .maxBy { it.width.toLong() * it.height }
         val qualities = videoQualities(map, characteristics)
+        val quality = _state.value.videoQuality?.takeIf { it in qualities }
+            ?: qualities.firstOrNull { it.height == 2160 && it.fps == 30 }
+            ?: qualities.firstOrNull { !it.highSpeed }
+        val highSpeed = video && quality?.highSpeed == true
+        val previewSize = if (highSpeed) {
+            Size(quality!!.width, quality.height)
+        } else {
+            choosePreviewSize(map, if (video) 16f / 9f else 4f / 3f)
+        }
+        val rawSize = map.getOutputSizes(ImageFormat.RAW_SENSOR)?.maxByOrNull { it.width.toLong() * it.height }
+        val rawAvailable = rawSize != null && hasCapability(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW)
+        val limits = manualLimits(characteristics)
         _state.update {
             it.copy(
                 previewSize = previewSize,
@@ -251,9 +342,12 @@ class CameraEngine(private val context: Context) {
                 flashAvailable = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true,
                 photoMegapixels = jpegSize.width * jpegSize.height / 1_000_000f,
                 videoQualities = qualities,
-                videoQuality = it.videoQuality?.takeIf { q -> q in qualities }
-                    ?: qualities.firstOrNull { q -> q.height == 2160 && q.fps == 30 }
-                    ?: qualities.firstOrNull(),
+                videoQuality = quality,
+                rawAvailable = rawAvailable && rawLenses.isNotEmpty(),
+                limits = limits,
+                manual = fit(it.manual, limits),
+                // The flash cannot meter in a high speed session.
+                flash = if (highSpeed && it.flash == FlashMode.AUTO) FlashMode.OFF else it.flash,
             )
         }
 
@@ -266,25 +360,41 @@ class CameraEngine(private val context: Context) {
                 .also { reader = it }
             imageReader.setOnImageAvailableListener(::save, handler)
             outputs += imageReader.surface
+            if (_state.value.raw && rawAvailable) {
+                val raw = rawReader ?: ImageReader.newInstance(rawSize!!.width, rawSize.height, ImageFormat.RAW_SENSOR, 2)
+                    .also { rawReader = it }
+                raw.setOnImageAvailableListener({
+                    pendingRawImage = it.acquireNextImage()
+                    saveRaw()
+                }, handler)
+                outputs += raw.surface
+            }
         }
-        createSession(outputs) {
-            val builder = checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+        createSession(outputs, highSpeed) {
+            val template = if (highSpeed) CameraDevice.TEMPLATE_RECORD else CameraDevice.TEMPLATE_PREVIEW
+            val builder = checkNotNull(device).createCaptureRequest(template)
             builder.addTarget(surface)
             request = builder
             applyCommon(builder)
+            if (highSpeed) {
+                // While only previewing, the camera may run slower than the recording rate.
+                val ranges = map.getHighSpeedVideoFpsRangesFor(previewSize)
+                val range = ranges.filter { it.upper == quality!!.fps }.minByOrNull { it.lower }
+                if (range != null) builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, range)
+            }
             repeat()
             _state.update { it.copy(ready = true) }
         }
     }
 
-    private fun createSession(outputs: List<Surface>, onReady: () -> Unit) {
+    private fun createSession(outputs: List<Surface>, highSpeed: Boolean, onReady: () -> Unit) {
         val camera = device ?: return
         val gen = generation
         session?.close()
         session = null
         camera.createCaptureSession(
             SessionConfiguration(
-                SessionConfiguration.SESSION_REGULAR,
+                if (highSpeed) SessionConfiguration.SESSION_HIGH_SPEED else SessionConfiguration.SESSION_REGULAR,
                 outputs.map(::OutputConfiguration),
                 executor,
                 object : CameraCaptureSession.StateCallback() {
@@ -294,6 +404,7 @@ class CameraEngine(private val context: Context) {
                         try {
                             onReady()
                         } catch (e: Exception) {
+                            abandonRecording()
                             fail("The camera session failed", e)
                         }
                     }
@@ -309,6 +420,35 @@ class CameraEngine(private val context: Context) {
         )
     }
 
+    private fun hasCapability(capability: Int): Boolean =
+        info?.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)?.contains(capability) == true
+
+    private fun manualLimits(c: CameraCharacteristics): ManualLimits {
+        val sensor = hasCapability(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR)
+        val iso = c.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)
+        val shutter = c.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)
+        val ev = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+        val canFocus = c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CameraMetadata.CONTROL_AF_MODE_OFF) == true
+        return ManualLimits(
+            iso = if (sensor && iso != null) iso.lower..iso.upper else IntRange.EMPTY,
+            shutterNs = if (sensor && shutter != null) shutter.lower..shutter.upper else LongRange.EMPTY,
+            maxFocus = if (sensor && canFocus) c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f else 0f,
+            ev = if (ev != null) ev.lower..ev.upper else 0..0,
+            evStep = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f,
+            whiteBalance = hasCapability(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_MANUAL_POST_PROCESSING) &&
+                c.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1) != null,
+        )
+    }
+
+    /** Keeps manual values meaningful after switching to a camera with other limits. */
+    private fun fit(manual: Manual, limits: ManualLimits): Manual = manual.copy(
+        iso = manual.iso?.takeIf { limits.exposure }?.coerceIn(limits.iso),
+        shutterNs = manual.shutterNs?.takeIf { limits.exposure }?.coerceIn(limits.shutterNs),
+        kelvin = manual.kelvin?.takeIf { limits.whiteBalance },
+        focus = manual.focus?.takeIf { limits.maxFocus > 0f }?.coerceAtMost(limits.maxFocus),
+        ev = if (limits.ev.isEmpty()) 0 else manual.ev.coerceIn(limits.ev),
+    )
+
     private fun choosePreviewSize(map: StreamConfigurationMap, aspect: Float): Size {
         val sizes = map.getOutputSizes(SurfaceTexture::class.java).orEmpty()
         return sizes
@@ -320,7 +460,7 @@ class CameraEngine(private val context: Context) {
     private fun videoQualities(map: StreamConfigurationMap, characteristics: CameraCharacteristics): List<VideoQuality> {
         val sizes = map.getOutputSizes(MediaRecorder::class.java).orEmpty().toSet()
         val ranges = characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES).orEmpty()
-        return listOf(Size(3840, 2160), Size(1920, 1080), Size(1280, 720))
+        val regular = listOf(Size(3840, 2160), Size(1920, 1080), Size(1280, 720))
             .filter { it in sizes }
             .flatMap { size ->
                 val shortestFrame = map.getOutputMinFrameDuration(MediaRecorder::class.java, size)
@@ -330,29 +470,102 @@ class CameraEngine(private val context: Context) {
                     }
                     .map { fps -> VideoQuality(size.width, size.height, fps) }
             }
+        return regular + highSpeedQualities(map)
     }
+
+    private fun highSpeedQualities(map: StreamConfigurationMap): List<VideoQuality> {
+        if (!hasCapability(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO)) return emptyList()
+        val available = map.highSpeedVideoSizes.toSet()
+        fun at(size: Size): List<VideoQuality> {
+            if (size !in available) return emptyList()
+            // 240 fps is not offered: on the test phone only a little over half the frames arrived.
+            val offered = map.getHighSpeedVideoFpsRangesFor(size).any { it.lower == 120 && it.upper == 120 }
+            return if (offered && encodes(size, 120)) listOf(VideoQuality(size.width, size.height, 120, highSpeed = true)) else emptyList()
+        }
+        // 720p is only worth offering on phones with nothing better at high speed.
+        val large = at(Size(3840, 2160)) + at(Size(1920, 1080))
+        return large.ifEmpty { at(Size(1280, 720)) }
+    }
+
+    private fun encodes(size: Size, fps: Int): Boolean =
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { codec ->
+            codec.isEncoder && codec.isHardwareAccelerated && MediaFormat.MIMETYPE_VIDEO_HEVC in codec.supportedTypes &&
+                codec.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_HEVC).videoCapabilities
+                    ?.areSizeAndRateSupported(size.width, size.height, fps.toDouble()) == true
+        }
 
     // endregion
     // region requests
 
+    /** Writes every user setting, so it can also be used to undo one. */
     private fun applyCommon(builder: CaptureRequest.Builder) {
+        val state = _state.value
+        val manual = if (state.highSpeed) Manual() else state.manual
         builder.set(CaptureRequest.CONTROL_MODE, CameraMetadata.CONTROL_MODE_AUTO)
-        builder.set(CaptureRequest.CONTROL_AF_MODE, continuousFocusMode())
-        builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, _state.value.zoom)
+        builder.set(CaptureRequest.CONTROL_ZOOM_RATIO, state.zoom)
+
+        builder.set(CaptureRequest.CONTROL_AF_MODE, if (manual.focus != null) CameraMetadata.CONTROL_AF_MODE_OFF else continuousFocusMode())
+        manual.focus?.let { builder.set(CaptureRequest.LENS_FOCUS_DISTANCE, it) }
+
+        if (manual.manualExposure) {
+            builder.set(CaptureRequest.CONTROL_AE_MODE, CameraMetadata.CONTROL_AE_MODE_OFF)
+            val video = state.mode == CaptureMode.VIDEO
+            val wanted = manual.shutterNs!!
+            // Video cannot expose longer than a frame, and the preview would crawl on long exposures:
+            // it trades shutter time for sensitivity to keep the same brightness.
+            val longest = if (video) 1_000_000_000L / (state.videoQuality?.fps ?: 30) else PREVIEW_LONGEST_NS
+            val shutter = wanted.coerceAtMost(longest)
+            val iso = (manual.iso!!.toDouble() * wanted / shutter).toInt()
+            builder.set(CaptureRequest.SENSOR_EXPOSURE_TIME, shutter)
+            builder.set(CaptureRequest.SENSOR_SENSITIVITY, if (video) manual.iso else iso.coerceIn(state.limits.iso))
+            builder.set(CaptureRequest.SENSOR_FRAME_DURATION, if (video) longest else maxOf(shutter, 33_333_333L))
+        } else {
+            builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, manual.ev)
+        }
+        applyWhiteBalance(builder, manual.kelvin)
         applyFlash(builder)
+    }
+
+    private fun applyWhiteBalance(builder: CaptureRequest.Builder, kelvin: Int?) {
+        val gains = kelvin?.let(::gainsFor)
+        if (gains == null) {
+            builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_AUTO)
+            builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_FAST)
+            return
+        }
+        builder.set(CaptureRequest.CONTROL_AWB_MODE, CameraMetadata.CONTROL_AWB_MODE_OFF)
+        builder.set(CaptureRequest.COLOR_CORRECTION_MODE, CameraMetadata.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX)
+        builder.set(CaptureRequest.COLOR_CORRECTION_GAINS, RggbChannelVector(gains[0], gains[1], gains[1], gains[2]))
+        builder.set(CaptureRequest.COLOR_CORRECTION_TRANSFORM, meteredColors ?: IDENTITY)
+    }
+
+    private fun gainsFor(kelvin: Int): FloatArray? {
+        val characteristics = info ?: return null
+        fun matrix(transform: ColorSpaceTransform?) =
+            transform?.let { t -> DoubleArray(9) { t.getElement(it % 3, it / 3).toDouble() } }
+        val first = matrix(characteristics.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM1)) ?: return null
+        val second = matrix(characteristics.get(CameraCharacteristics.SENSOR_COLOR_TRANSFORM2))
+        val illuminant1 = characteristics.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT1) ?: 21
+        val illuminant2 = characteristics.get(CameraCharacteristics.SENSOR_REFERENCE_ILLUMINANT2)?.toInt() ?: illuminant1
+        return ColorScience.whiteBalanceGains(
+            kelvin, first, ColorScience.illuminantKelvin(illuminant1), second, ColorScience.illuminantKelvin(illuminant2),
+        )
     }
 
     private fun applyFlash(builder: CaptureRequest.Builder) {
         val state = _state.value
         val video = state.mode == CaptureMode.VIDEO
-        builder.set(
-            CaptureRequest.CONTROL_AE_MODE,
-            when {
-                video || state.flash == FlashMode.OFF -> CameraMetadata.CONTROL_AE_MODE_ON
-                state.flash == FlashMode.AUTO -> CameraMetadata.CONTROL_AE_MODE_ON_AUTO_FLASH
-                else -> CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH
-            },
-        )
+        // With manual exposure the AE mode stays off; the flash is then fired by the still request.
+        if (state.highSpeed || !state.manual.manualExposure) {
+            builder.set(
+                CaptureRequest.CONTROL_AE_MODE,
+                when {
+                    video || state.flash == FlashMode.OFF -> CameraMetadata.CONTROL_AE_MODE_ON
+                    state.flash == FlashMode.AUTO -> CameraMetadata.CONTROL_AE_MODE_ON_AUTO_FLASH
+                    else -> CameraMetadata.CONTROL_AE_MODE_ON_ALWAYS_FLASH
+                },
+            )
+        }
         builder.set(
             CaptureRequest.FLASH_MODE,
             if (video && state.flash == FlashMode.ON) CameraMetadata.FLASH_MODE_TORCH else CameraMetadata.FLASH_MODE_OFF,
@@ -371,11 +584,19 @@ class CameraEngine(private val context: Context) {
 
     private fun repeat() {
         val builder = request ?: return
-        runCatching { session?.setRepeatingRequest(builder.build(), previewCallback, handler) }
-            .onFailure { Log.w(TAG, "Repeating request failed", it) }
+        val current = session ?: return
+        runCatching {
+            if (current is CameraConstrainedHighSpeedCaptureSession) {
+                current.setRepeatingBurst(current.createHighSpeedRequestList(builder.build()), previewCallback, handler)
+            } else {
+                current.setRepeatingRequest(builder.build(), previewCallback, handler)
+            }
+        }.onFailure { Log.w(TAG, "Repeating request failed", it) }
     }
 
     private fun applyZoom(target: Float) {
+        // A RAW frame is always the whole sensor, so zooming would only mislead.
+        if (rawReader != null) return
         val range = info?.get(CameraCharacteristics.CONTROL_ZOOM_RATIO_RANGE) ?: return
         val zoom = target.coerceIn(range.lower, range.upper)
         _state.update { it.copy(zoom = zoom) }
@@ -388,6 +609,8 @@ class CameraEngine(private val context: Context) {
         val builder = request ?: return@post
         val characteristics = info ?: return@post
         val state = _state.value
+        // High speed sessions take no single captures, and manual focus must not be overridden.
+        if (state.highSpeed || state.manual.focus != null) return@post
         val active = characteristics.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return@post
         val front = state.lens?.front == true
         val rotation = if (front) {
@@ -399,7 +622,7 @@ class CameraEngine(private val context: Context) {
         val region = meteringRegion(active, state.previewSize, x, y)
         val canFocus = (characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0
         val canMeter = (characteristics.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0
-        if (canMeter) builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
+        if (canMeter && !state.manual.manualExposure) builder.set(CaptureRequest.CONTROL_AE_REGIONS, arrayOf(region))
         if (canFocus) {
             builder.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(region))
             builder.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
@@ -416,6 +639,7 @@ class CameraEngine(private val context: Context) {
 
     private val resumeContinuousFocus = Runnable {
         val builder = request ?: return@Runnable
+        if (_state.value.manual.focus != null) return@Runnable
         builder.set(CaptureRequest.CONTROL_AF_REGIONS, null)
         builder.set(CaptureRequest.CONTROL_AE_REGIONS, null)
         builder.set(CaptureRequest.CONTROL_AF_MODE, continuousFocusMode())
@@ -446,7 +670,9 @@ class CameraEngine(private val context: Context) {
         if (!state.ready || state.capturing || reader == null) return@post
         _state.update { it.copy(capturing = true) }
         pendingOrientation = Geometry.outputRotation(state.sensorOrientation, deviceOrientation, state.lens?.front == true)
-        if (state.flash != FlashMode.OFF && state.flashAvailable) meterThenCapture() else capture()
+        pendingName = System.currentTimeMillis()
+        val meterFlash = state.flash != FlashMode.OFF && state.flashAvailable && !state.manual.manualExposure
+        if (meterFlash) meterThenCapture() else capture()
     }
 
     /** Runs the auto-exposure precapture sequence so the flash is metered before the shot. */
@@ -491,11 +717,32 @@ class CameraEngine(private val context: Context) {
             val still = camera.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE)
             still.addTarget(imageReader.surface)
             applyCommon(still)
+            val state = _state.value
             still.set(CaptureRequest.CONTROL_AF_MODE, preview.get(CaptureRequest.CONTROL_AF_MODE))
             preview.get(CaptureRequest.CONTROL_AF_REGIONS)?.let { still.set(CaptureRequest.CONTROL_AF_REGIONS, it) }
             preview.get(CaptureRequest.CONTROL_AE_REGIONS)?.let { still.set(CaptureRequest.CONTROL_AE_REGIONS, it) }
+            if (state.manual.manualExposure) {
+                // The preview shortens long exposures; the photo gets the real one.
+                val shutter = state.manual.shutterNs!!
+                still.set(CaptureRequest.SENSOR_EXPOSURE_TIME, shutter)
+                still.set(CaptureRequest.SENSOR_SENSITIVITY, state.manual.iso!!)
+                still.set(CaptureRequest.SENSOR_FRAME_DURATION, shutter)
+                if (state.flash == FlashMode.ON) still.set(CaptureRequest.FLASH_MODE, CameraMetadata.FLASH_MODE_SINGLE)
+            }
             still.set(CaptureRequest.JPEG_ORIENTATION, pendingOrientation)
             still.set(CaptureRequest.JPEG_QUALITY, 97.toByte())
+            val raw = rawReader
+            dropRawFrame()
+            outstanding = if (raw != null) 2 else 1
+            if (raw != null) {
+                still.addTarget(raw.surface)
+                // Needed for the lens shading data stored in the DNG.
+                still.set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON)
+                // The DNG records this value, and some cameras only report it when it was requested.
+                if (info?.get(CameraCharacteristics.CONTROL_POST_RAW_SENSITIVITY_BOOST_RANGE) != null) {
+                    still.set(CaptureRequest.CONTROL_POST_RAW_SENSITIVITY_BOOST, 100)
+                }
+            }
             current.capture(
                 still.build(),
                 object : CameraCaptureSession.CaptureCallback() {
@@ -504,7 +751,15 @@ class CameraEngine(private val context: Context) {
                         _state.update { it.copy(shutterCount = it.shutterCount + 1) }
                     }
 
+                    override fun onCaptureCompleted(s: CameraCaptureSession, r: CaptureRequest, result: TotalCaptureResult) {
+                        if (raw != null) {
+                            pendingRawResult = result
+                            saveRaw()
+                        }
+                    }
+
                     override fun onCaptureFailed(s: CameraCaptureSession, r: CaptureRequest, failure: CaptureFailure) {
+                        dropRawFrame()
                         _state.update { it.copy(capturing = false, message = "The photo was not captured") }
                     }
                 },
@@ -522,7 +777,7 @@ class CameraEngine(private val context: Context) {
         try {
             val buffer = image.planes[0].buffer
             val bytes = ByteArray(buffer.remaining()).also(buffer::get)
-            uri = SuiteMedia.createCapture(context, SuiteMedia.fileName("OQ", "jpg"), "image/jpeg")
+            uri = SuiteMedia.createCapture(context, SuiteMedia.fileName("OQ", "jpg", pendingName), "image/jpeg")
             checkNotNull(context.contentResolver.openOutputStream(uri)).use { it.write(bytes) }
             SuiteMedia.publish(context, uri)
             remember(Shot(uri, "image/jpeg"))
@@ -531,8 +786,53 @@ class CameraEngine(private val context: Context) {
             fail("The photo could not be saved. Check free storage.", e)
         } finally {
             image.close()
-            _state.update { it.copy(capturing = false) }
+            outputDone()
         }
+    }
+
+    /** Runs once both the RAW frame and its capture result have arrived. */
+    private fun saveRaw() {
+        val image = pendingRawImage ?: return
+        val result = pendingRawResult ?: return
+        val logical = info ?: return
+        pendingRawImage = null
+        pendingRawResult = null
+        var uri: Uri? = null
+        try {
+            // On a camera made of several, describe the one that actually produced the frame.
+            val physical = result.get(CaptureResult.LOGICAL_MULTI_CAMERA_ACTIVE_PHYSICAL_ID)
+            val frame = physical?.let { result.physicalCameraTotalResults[it] }
+            val characteristics = if (frame != null) manager.getCameraCharacteristics(physical) else logical
+            uri = SuiteMedia.createCapture(context, SuiteMedia.fileName("OQ", "dng", pendingName), "image/x-adobe-dng")
+            DngCreator(characteristics, frame ?: result).use { creator ->
+                creator.setOrientation(
+                    when (pendingOrientation) {
+                        90 -> ExifInterface.ORIENTATION_ROTATE_90
+                        180 -> ExifInterface.ORIENTATION_ROTATE_180
+                        270 -> ExifInterface.ORIENTATION_ROTATE_270
+                        else -> ExifInterface.ORIENTATION_NORMAL
+                    },
+                )
+                checkNotNull(context.contentResolver.openOutputStream(uri)).use { creator.writeImage(it, image) }
+            }
+            SuiteMedia.publish(context, uri)
+        } catch (e: Exception) {
+            uri?.let { SuiteMedia.discard(context, it) }
+            fail("The RAW file could not be saved", e)
+        } finally {
+            image.close()
+            outputDone()
+        }
+    }
+
+    private fun outputDone() {
+        if (--outstanding <= 0) _state.update { it.copy(capturing = false) }
+    }
+
+    private fun dropRawFrame() {
+        pendingRawImage?.close()
+        pendingRawImage = null
+        pendingRawResult = null
     }
 
     // endregion
@@ -560,6 +860,8 @@ class CameraEngine(private val context: Context) {
                 setVideoEncoder(MediaRecorder.VideoEncoder.HEVC)
                 setVideoSize(quality.width, quality.height)
                 setVideoFrameRate(quality.fps)
+                // Tells the encoder the real speed, so that it runs fast enough to keep every frame.
+                if (quality.highSpeed) setCaptureRate(quality.fps.toDouble())
                 setVideoEncodingBitRate(bitRate(quality))
                 if (withAudio) {
                     setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
@@ -573,14 +875,14 @@ class CameraEngine(private val context: Context) {
                 prepare()
             }
             val recordSurface = media.surface
-            createSession(listOf(preview, recordSurface)) {
+            createSession(listOf(preview, recordSurface), quality.highSpeed) {
                 val builder = checkNotNull(device).createCaptureRequest(CameraDevice.TEMPLATE_RECORD)
                 builder.addTarget(preview)
                 builder.addTarget(recordSurface)
                 applyCommon(builder)
                 builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(quality.fps, quality.fps))
                 val stabilization = info?.get(CameraCharacteristics.CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES)
-                if (stabilization?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) {
+                if (!quality.highSpeed && stabilization?.contains(CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON) == true) {
                     builder.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_ON)
                 }
                 request = builder
@@ -603,6 +905,13 @@ class CameraEngine(private val context: Context) {
     }
 
     private fun bitRate(quality: VideoQuality): Int {
+        if (quality.highSpeed) {
+            return when (quality.height) {
+                2160 -> 140_000_000
+                1080 -> 50_000_000
+                else -> 25_000_000
+            }
+        }
         val base = when (quality.height) {
             2160 -> 60_000_000
             1080 -> 20_000_000
@@ -666,5 +975,11 @@ class CameraEngine(private val context: Context) {
 
     private fun post(block: () -> Unit) {
         if (thread.isAlive) handler.post(block)
+    }
+
+    private companion object {
+        const val PREVIEW_LONGEST_NS = 100_000_000L
+
+        val IDENTITY = ColorSpaceTransform(intArrayOf(1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1))
     }
 }

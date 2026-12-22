@@ -3,9 +3,11 @@ package io.github.linuxkernel44.optiq.camera.ui
 import android.os.SystemClock
 import android.util.Size
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +51,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -83,12 +86,17 @@ fun BoxScope.CameraControls(
     showGrid: Boolean,
     showLevel: Boolean,
     timerSeconds: Int,
+    pro: Boolean,
+    assist: AssistOptions,
+    onAssist: (AssistOptions) -> Unit,
+    onTogglePro: () -> Unit,
     onToggleGrid: () -> Unit,
     onToggleLevel: () -> Unit,
     onCycleTimer: () -> Unit,
     onReport: () -> Unit,
     onShutter: () -> Unit,
     onOpenEditor: () -> Unit,
+    onOpenLibrary: () -> Unit,
 ) {
     val recording = state.recordingSince != null
     val safe = WindowInsets.displayCutout
@@ -118,6 +126,7 @@ fun BoxScope.CameraControls(
         }
         RoundButton(OptiqIcons.Grid, "Thirds grid", onToggleGrid, selected = showGrid, rotation = turn)
         RoundButton(OptiqIcons.Level, "Level", onToggleLevel, selected = showLevel, rotation = turn)
+        RoundButton(OptiqIcons.Sliders, "Pro controls", onTogglePro, selected = pro, rotation = turn)
         RoundButton(OptiqIcons.Info, "Device report", onReport, enabled = !recording, rotation = turn)
     }
 
@@ -149,6 +158,16 @@ fun BoxScope.CameraControls(
         }
     }
 
+    val formatButtons: @Composable () -> Unit = {
+        Pill("JPEG", { engine.setRaw(false) }, selected = !state.raw, color = OptiqColors.Sun, ink = OptiqColors.OnSun)
+        Pill("RAW + JPEG", { engine.setRaw(true) }, selected = state.raw, color = OptiqColors.Sun, ink = OptiqColors.OnSun)
+    }
+    // What gets written: the video mode, or the photo format where the camera can do RAW.
+    val hasOutputChoice = state.mode == CaptureMode.VIDEO || state.rawAvailable
+    val outputButtons: @Composable () -> Unit = {
+        if (state.mode == CaptureMode.VIDEO) qualityButtons() else formatButtons()
+    }
+
     val flip: @Composable () -> Unit = {
         RoundButton(OptiqIcons.Flip, "Switch camera", engine::flip, size = 56.dp, enabled = !recording && state.lenses.any { it.front }, rotation = turn)
     }
@@ -156,7 +175,7 @@ fun BoxScope.CameraControls(
         ShutterButton(state, onShutter)
     }
     val thumbnail: @Composable () -> Unit = {
-        LastShot(state.lastShot, onOpenEditor, turn)
+        LastShot(state.lastShot, onOpenEditor, onOpenLibrary, turn, enabled = !recording)
     }
 
     // Status line: what will be captured, or the running recording time.
@@ -171,17 +190,21 @@ fun BoxScope.CameraControls(
         if (!landscape && !recording) {
             Row(
                 Modifier.glass(backdrop, 30.dp).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) { tools() }
         }
         if (recording) {
             RecordingClock(state.recordingSince ?: 0L, backdrop)
         }
-        if (landscape && !recording && state.mode == CaptureMode.VIDEO) {
+        if (landscape && !recording && hasOutputChoice) {
             Row(
-                Modifier.glass(backdrop, 30.dp).padding(6.dp),
+                Modifier
+                    .padding(start = LeftRail, end = RightRail)
+                    .glass(backdrop, 30.dp)
+                    .padding(6.dp)
+                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) { qualityButtons() }
+            ) { outputButtons() }
         }
         state.message?.let { message ->
             Text(
@@ -194,6 +217,18 @@ fun BoxScope.CameraControls(
     }
 
     if (landscape) {
+        if (pro) {
+            ProPanel(
+                state, engine, assist, onAssist, backdrop,
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(safe)
+                    .padding(start = LeftRail, end = RightRail, bottom = 8.dp)
+                    .widthIn(max = 520.dp)
+                    .glass(backdrop, 30.dp, OptiqColors.Ink.copy(alpha = 0.55f))
+                    .padding(8.dp),
+            )
+        }
         if (!recording) {
             Column(
                 Modifier
@@ -227,10 +262,19 @@ fun BoxScope.CameraControls(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (!recording) {
-                    CaptureMode.entries.forEach { mode ->
-                        Pill(mode.title, { engine.setMode(mode) }, Modifier.fillMaxWidth(), selected = state.mode == mode, color = Color.White, ink = OptiqColors.Ink)
-                    }
+                // Hidden while recording but still taking their room, so the shutter stays under the thumb.
+                CaptureMode.entries.forEach { mode ->
+                    Pill(
+                        mode.title,
+                        { engine.setMode(mode) },
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (recording) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier),
+                        selected = state.mode == mode,
+                        color = Color.White,
+                        ink = OptiqColors.Ink,
+                        enabled = !recording,
+                    )
                 }
                 flip()
                 shutterButton()
@@ -249,11 +293,12 @@ fun BoxScope.CameraControls(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (state.mode == CaptureMode.VIDEO && !recording) {
+            if (pro) ProPanel(state, engine, assist, onAssist, backdrop, Modifier.fillMaxWidth())
+            if (hasOutputChoice && !recording) {
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) { qualityButtons() }
+                ) { outputButtons() }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { lensButtons() }
             if (!recording) ModeTabs(state.mode, engine::setMode, backdrop)
@@ -336,8 +381,9 @@ private fun ShutterButton(state: CameraState, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun LastShot(shot: Shot?, onClick: () -> Unit, turn: Modifier) {
+private fun LastShot(shot: Shot?, onClick: () -> Unit, onLongClick: () -> Unit, turn: Modifier, enabled: Boolean) {
     val context = LocalContext.current
     val image by produceState<ImageBitmap?>(null, shot) {
         value = shot?.let {
@@ -352,7 +398,13 @@ private fun LastShot(shot: Shot?, onClick: () -> Unit, turn: Modifier) {
             .clip(RoundedCornerShape(18.dp))
             .background(Color.White.copy(alpha = 0.16f))
             .border(2.dp, Color.White, RoundedCornerShape(18.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .combinedClickable(
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = "Open the library",
+            )
             .semantics { contentDescription = "Open the last shot in OptiqEditor" },
         contentAlignment = Alignment.Center,
     ) {

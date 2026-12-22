@@ -8,7 +8,11 @@ import android.net.Uri
 import android.util.Log
 import androidx.exifinterface.media.ExifInterface
 import io.github.linuxkernel44.optiq.common.SuiteMedia
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 object PhotoFiles {
 
@@ -29,14 +33,17 @@ object PhotoFiles {
         }
     }
 
-    /** Saves a new JPEG in Pictures/OptiqSuite, carrying over the shooting data of [original]. */
-    fun export(context: Context, rendered: Bitmap, original: Uri): Uri {
+    /**
+     * Saves a new JPEG in Pictures/OptiqSuite, carrying over the shooting data of [original].
+     * [shooting] fills what Android cannot read from a RAW file itself.
+     */
+    fun export(context: Context, rendered: Bitmap, original: Uri, shooting: Shooting? = null): Uri {
         val uri = SuiteMedia.createExport(context, SuiteMedia.fileName("OQ_edit", "jpg"), "image/jpeg")
         try {
             checkNotNull(context.contentResolver.openOutputStream(uri)).use {
                 check(rendered.compress(Bitmap.CompressFormat.JPEG, 97, it)) { "JPEG encoding failed" }
             }
-            runCatching { copyExif(context, original, uri, rendered.width, rendered.height) }
+            runCatching { copyExif(context, original, uri, rendered.width, rendered.height, shooting) }
                 .onFailure { Log.w("OptiqEditor", "Shooting data was not copied", it) }
             SuiteMedia.publish(context, uri)
             return uri
@@ -46,17 +53,37 @@ object PhotoFiles {
         }
     }
 
-    private fun copyExif(context: Context, from: Uri, to: Uri, width: Int, height: Int) {
-        val source = checkNotNull(context.contentResolver.openInputStream(from)).use { ExifInterface(it) }
+    private fun copyExif(context: Context, from: Uri, to: Uri, width: Int, height: Int, shooting: Shooting?) {
+        val source = runCatching {
+            checkNotNull(context.contentResolver.openInputStream(from)).use { ExifInterface(it) }
+        }.getOrNull()
         checkNotNull(context.contentResolver.openFileDescriptor(to, "rw")).use { file ->
             val target = ExifInterface(file.fileDescriptor)
-            for (tag in TAGS) source.getAttribute(tag)?.let { target.setAttribute(tag, it) }
+            for (tag in TAGS) source?.getAttribute(tag)?.let { target.setAttribute(tag, it) }
+            shooting?.let { fill(target, it) }
             target.setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL.toString())
             target.setAttribute(ExifInterface.TAG_PIXEL_X_DIMENSION, width.toString())
             target.setAttribute(ExifInterface.TAG_PIXEL_Y_DIMENSION, height.toString())
             target.setAttribute(ExifInterface.TAG_SOFTWARE, "OptiqEditor")
             target.saveAttributes()
         }
+    }
+
+    private fun fill(target: ExifInterface, shooting: Shooting) {
+        fun set(tag: String, value: String?) {
+            if (value != null && target.getAttribute(tag) == null) target.setAttribute(tag, value)
+        }
+        set(ExifInterface.TAG_MAKE, shooting.make)
+        set(ExifInterface.TAG_MODEL, shooting.model)
+        set(ExifInterface.TAG_LENS_MODEL, shooting.lens)
+        set(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, shooting.iso.takeIf { it > 0 }?.roundToInt()?.toString())
+        set(ExifInterface.TAG_EXPOSURE_TIME, shooting.seconds.takeIf { it > 0 }?.toString())
+        set(ExifInterface.TAG_F_NUMBER, shooting.aperture.takeIf { it > 0 }?.toString())
+        set(ExifInterface.TAG_FOCAL_LENGTH, shooting.focalLength.takeIf { it > 0 }?.let { "${(it * 100).roundToInt()}/100" })
+        set(
+            ExifInterface.TAG_DATETIME_ORIGINAL,
+            shooting.time.takeIf { it > 0 }?.let { SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US).format(Date(it * 1000)) },
+        )
     }
 
     private val TAGS = listOf(

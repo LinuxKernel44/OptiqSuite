@@ -10,6 +10,7 @@ import android.net.Uri
 object SuiteLink {
     const val EDITOR_PACKAGE = "io.github.linuxkernel44.optiqeditor"
     const val CAMERA_PACKAGE = "io.github.linuxkernel44.optiqcamera"
+    const val ACTION_LIBRARY = "io.github.linuxkernel44.optiq.LIBRARY"
 
     fun editIntent(uri: Uri, mimeType: String): Intent =
         Intent(Intent.ACTION_EDIT)
@@ -21,6 +22,14 @@ object SuiteLink {
     /** Returns false when OptiqEditor is not installed. */
     fun openInEditor(context: Context, uri: Uri, mimeType: String): Boolean = try {
         context.startActivity(editIntent(uri, mimeType))
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    }
+
+    /** Returns false when OptiqEditor is not installed or has no library yet. */
+    fun openLibrary(context: Context): Boolean = try {
+        context.startActivity(Intent(ACTION_LIBRARY).setPackage(EDITOR_PACKAGE))
         true
     } catch (_: ActivityNotFoundException) {
         false

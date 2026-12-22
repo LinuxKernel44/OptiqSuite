@@ -2,14 +2,24 @@ package io.github.linuxkernel44.optiq.editor
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.util.Half
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.linuxkernel44.optiq.editor.photo.Adjustments
+import io.github.linuxkernel44.optiq.editor.photo.ColorBand
+import io.github.linuxkernel44.optiq.editor.photo.CubeLut
+import io.github.linuxkernel44.optiq.editor.photo.CurvePoint
+import io.github.linuxkernel44.optiq.editor.photo.Curves
+import io.github.linuxkernel44.optiq.editor.photo.Grade
+import io.github.linuxkernel44.optiq.editor.photo.Hsl
 import io.github.linuxkernel44.optiq.editor.photo.PhotoRenderer
+import io.github.linuxkernel44.optiq.editor.photo.Wheel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlin.math.abs
 
 /** Runs the real shader on the device's GPU. */
@@ -95,5 +105,65 @@ class PhotoRendererTest {
         } finally {
             tiled.release()
         }
+    }
+
+    @Test
+    fun curvesAreAppliedPerChannel() {
+        renderer.setSource(corners())
+        val half = listOf(CurvePoint(0f, 0f), CurvePoint(1f, 0.5f))
+        val result = renderer.render(Adjustments(curves = Curves(red = half))).getPixel(59, 27)
+        assertColor(Color.rgb(64, 128, 128), result)
+        val inverted = Curves(master = listOf(CurvePoint(0f, 1f), CurvePoint(1f, 0f)))
+        assertColor(Color.rgb(127, 127, 127), renderer.render(Adjustments(curves = inverted)).getPixel(59, 27))
+    }
+
+    @Test
+    fun theMixerOnlyTouchesItsOwnColors() {
+        val source = corners()
+        renderer.setSource(source)
+        val mixer = List(ColorBand.entries.size) { if (it == ColorBand.RED.ordinal) Hsl(saturation = -100f) else Hsl() }
+        val result = renderer.render(Adjustments(mixer = mixer))
+        val red = result.getPixel(4, 4)
+        assertTrue("red turned gray", abs(Color.red(red) - Color.green(red)) <= 2)
+        assertColor(source.getPixel(59, 4), result.getPixel(59, 4))
+        assertColor(source.getPixel(4, 27), result.getPixel(4, 27))
+        assertColor(source.getPixel(59, 27), result.getPixel(59, 27))
+    }
+
+    @Test
+    fun aShadowWheelTintsDarkTonesMoreThanBrightOnes() {
+        val bitmap = Bitmap.createBitmap(2, 1, Bitmap.Config.ARGB_8888)
+        bitmap.setPixel(0, 0, Color.rgb(40, 40, 40))
+        bitmap.setPixel(1, 0, Color.rgb(230, 230, 230))
+        renderer.setSource(bitmap)
+        val result = renderer.render(Adjustments(grade = Grade(shadows = Wheel(hue = 240f, amount = 100f))))
+        val dark = result.getPixel(0, 0)
+        val bright = result.getPixel(1, 0)
+        assertTrue("shadows turned blue", Color.blue(dark) - Color.red(dark) > 40)
+        assertTrue("highlights barely moved", Color.blue(bright) - Color.red(bright) < 8)
+    }
+
+    @Test
+    fun aLookupTableIsMixedInByItsAmount() {
+        renderer.setSource(corners())
+        // Swaps red and blue.
+        val lut = CubeLut.parse("LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n".lineSequence())
+        val full = renderer.render(Adjustments(lut = "swap"), lut = lut)
+        assertColor(Color.rgb(40, 40, 200), full.getPixel(4, 4))
+        assertColor(Color.rgb(200, 40, 40), full.getPixel(4, 27))
+        val half = renderer.render(Adjustments(lut = "swap", lutAmount = 50f), lut = lut)
+        assertColor(Color.rgb(120, 40, 120), half.getPixel(4, 4))
+    }
+
+    @Test
+    fun aLinearSourceIsEncodedForTheScreen() {
+        val pixels = ByteBuffer.allocateDirect(4 * 8).order(ByteOrder.nativeOrder())
+        // Linear 0.2140 is mid gray (128) once encoded; the second pixel is pure green.
+        for (value in floatArrayOf(0.214f, 0.214f, 0.214f, 1f, 0f, 1f, 0f, 1f)) pixels.putShort(Half.toHalf(value))
+        pixels.rewind()
+        renderer.setLinearSource(pixels, 2, 1)
+        val result = renderer.render(Adjustments())
+        assertColor(Color.rgb(128, 128, 128), result.getPixel(0, 0))
+        assertColor(Color.rgb(0, 255, 0), result.getPixel(1, 0))
     }
 }

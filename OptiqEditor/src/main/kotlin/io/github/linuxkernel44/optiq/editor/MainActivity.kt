@@ -8,6 +8,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.content.IntentCompat
+import io.github.linuxkernel44.optiq.common.SuiteLink
 import io.github.linuxkernel44.optiq.editor.ui.Document
 import io.github.linuxkernel44.optiq.editor.ui.EditorApp
 import io.github.linuxkernel44.optiq.ui.OptiqTheme
@@ -19,7 +20,8 @@ class MainActivity : ComponentActivity() {
         val transparent = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = transparent, navigationBarStyle = transparent)
         val incoming = documentFrom(intent)
-        setContent { OptiqTheme { EditorApp(incoming, onClose = ::finish) } }
+        val openLibrary = intent.action == SuiteLink.ACTION_LIBRARY
+        setContent { OptiqTheme { EditorApp(incoming, openLibrary, onClose = ::finish) } }
     }
 
     /** A photo or video handed over by OptiqCamera, a gallery or a share sheet. */

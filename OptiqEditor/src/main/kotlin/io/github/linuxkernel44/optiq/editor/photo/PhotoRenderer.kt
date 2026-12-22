@@ -11,6 +11,7 @@ import android.opengl.GLES30
 import android.opengl.GLUtils
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.math.min
 
 /**
@@ -29,6 +30,12 @@ class PhotoRenderer(private val tileSize: Int = 2048) {
     private var target = 0
     private var framebuffer = 0
     private var maxTexture = 0
+    private var curveTexture = 0
+    private var lutTexture = 0
+    private var loadedCurves: Curves? = null
+    private var loadedLut: CubeLut? = null
+    /** True when the source holds linear light (a developed RAW) rather than sRGB. */
+    private var linear = false
 
     var sourceWidth = 0
         private set
@@ -44,20 +51,41 @@ class PhotoRenderer(private val tileSize: Int = 2048) {
         } else {
             bitmap
         }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, source)
         GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, usable, 0)
         sourceWidth = usable.width
         sourceHeight = usable.height
+        linear = false
+        check("upload")
+    }
+
+    /**
+     * Takes a developed RAW: [pixels] is a direct buffer of half-float RGBA in linear light with
+     * sRGB primaries.
+     */
+    fun setLinearSource(pixels: ByteBuffer, width: Int, height: Int) {
+        ensureContext()
+        makeCurrent()
+        require(width <= maxTexture && height <= maxTexture) { "This photo is too large for the graphics chip" }
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, source)
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, width, height, 0, GLES30.GL_RGBA, GLES30.GL_HALF_FLOAT, pixels)
+        sourceWidth = width
+        sourceHeight = height
+        linear = true
         check("upload")
     }
 
     /** Renders [adjustments] into a bitmap of the edited size, or into [reuse] if it matches. */
-    fun render(adjustments: Adjustments, reuse: Bitmap? = null): Bitmap {
+    fun render(adjustments: Adjustments, reuse: Bitmap? = null, lut: CubeLut? = null): Bitmap {
         ensureContext()
+        uploadCurves(adjustments.curves)
+        uploadLut(lut)
         val (width, height) = adjustments.outputSize(sourceWidth, sourceHeight)
         val output = reuse?.takeIf { it.width == width && it.height == height && it.isMutable }
             ?: Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        setUniforms(adjustments, width, height)
+        setUniforms(adjustments, width, height, lut)
         if (width <= tileSize && height <= tileSize) {
             output.copyPixelsFromBuffer(renderTile(0, 0, width, height))
         } else {
@@ -91,6 +119,7 @@ class PhotoRenderer(private val tileSize: Int = 2048) {
     }
 
     private fun renderTile(x: Int, y: Int, width: Int, height: Int): ByteBuffer {
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, target)
         GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8, width, height, 0, GLES30.GL_RGBA, GLES30.GL_UNSIGNED_BYTE, null)
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer)
@@ -106,7 +135,41 @@ class PhotoRenderer(private val tileSize: Int = 2048) {
         return pixels
     }
 
-    private fun setUniforms(a: Adjustments, width: Int, height: Int) {
+    private fun uploadCurves(curves: Curves) {
+        if (curves == loadedCurves || curves == Curves()) return
+        val master = Curve.sample(curves.master, CURVE_SIZE)
+        val channels = listOf(curves.red, curves.green, curves.blue).map { Curve.sample(it, CURVE_SIZE) }
+        val table = ByteBuffer.allocateDirect(CURVE_SIZE * 4 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        for (i in 0 until CURVE_SIZE) {
+            // The overall curve comes first, then the curve of each channel.
+            for (channel in channels) {
+                val through = master[i] * (CURVE_SIZE - 1)
+                val low = through.toInt().coerceAtMost(CURVE_SIZE - 2)
+                table.put(channel[low] + (channel[low + 1] - channel[low]) * (through - low))
+            }
+            table.put(1f)
+        }
+        table.rewind()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, curveTexture)
+        GLES30.glTexImage2D(GLES30.GL_TEXTURE_2D, 0, GLES30.GL_RGBA16F, CURVE_SIZE, 1, 0, GLES30.GL_RGBA, GLES30.GL_FLOAT, table)
+        loadedCurves = curves
+        check("curves")
+    }
+
+    private fun uploadLut(lut: CubeLut?) {
+        if (lut == null || lut === loadedLut) return
+        val data = ByteBuffer.allocateDirect(lut.data.size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+        data.put(lut.data)
+        data.rewind()
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE2)
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTexture)
+        GLES30.glTexImage3D(GLES30.GL_TEXTURE_3D, 0, GLES30.GL_RGB16F, lut.size, lut.size, lut.size, 0, GLES30.GL_RGB, GLES30.GL_FLOAT, data)
+        loadedLut = lut
+        check("lookup table")
+    }
+
+    private fun setUniforms(a: Adjustments, width: Int, height: Int, lut: CubeLut?) {
         GLES30.glUseProgram(program)
         uniform2("uSize", width.toFloat(), height.toFloat())
         uniform1("uExposure", a.exposure / 100f)
@@ -119,7 +182,35 @@ class PhotoRenderer(private val tileSize: Int = 2048) {
         uniform1("uVignette", a.vignette / 100f)
         GLES30.glUniform1i(location("uTurns"), a.quarterTurns)
         GLES30.glUniform1i(location("uMirrored"), if (a.mirrored) 1 else 0)
+        GLES30.glUniform1i(location("uLinear"), if (linear) 1 else 0)
+        // Samplers of different kinds must sit on different units even when unused.
+        GLES30.glUniform1i(location("uImage"), 0)
+        GLES30.glUniform1i(location("uCurves"), 1)
+        GLES30.glUniform1i(location("uLut"), 2)
+        GLES30.glUniform1i(location("uHasCurves"), if (a.curves != Curves()) 1 else 0)
+
+        val mixer = FloatArray(a.mixer.size * 3)
+        a.mixer.forEachIndexed { i, band ->
+            mixer[i * 3] = band.hue / 100f
+            mixer[i * 3 + 1] = band.saturation / 100f
+            mixer[i * 3 + 2] = band.luminance / 100f
+        }
+        GLES30.glUniform1i(location("uHasMixer"), if (mixer.any { it != 0f }) 1 else 0)
+        GLES30.glUniform3fv(location("uMixer"), a.mixer.size, mixer, 0)
+
+        uniform3("uGradeShadows", gradeShift(a.grade.shadows))
+        uniform3("uGradeMidtones", gradeShift(a.grade.midtones))
+        uniform3("uGradeHighlights", gradeShift(a.grade.highlights))
+
+        uniform1("uLutAmount", if (lut != null) a.lutAmount / 100f else 0f)
+        if (lut != null) {
+            GLES30.glUniform1f(location("uLutSize"), lut.size.toFloat())
+            uniform3("uLutMin", lut.domainMin)
+            uniform3("uLutMax", lut.domainMax)
+        }
     }
+
+    private fun uniform3(name: String, v: FloatArray) = GLES30.glUniform3f(location(name), v[0], v[1], v[2])
 
     private fun location(name: String) = GLES30.glGetUniformLocation(program, name)
     private fun uniform1(name: String, value: Float) = GLES30.glUniform1f(location(name), value)
@@ -145,11 +236,22 @@ class PhotoRenderer(private val tileSize: Int = 2048) {
         check(EGL14.eglMakeCurrent(display, surface, surface, context)) { "OpenGL could not start" }
 
         program = link(VERTEX, FRAGMENT)
-        val names = IntArray(2)
-        GLES30.glGenTextures(2, names, 0)
+        val names = IntArray(4)
+        GLES30.glGenTextures(4, names, 0)
         source = names[0]
         target = names[1]
-        for (texture in names) {
+        curveTexture = names[2]
+        lutTexture = names[3]
+        loadedCurves = null
+        loadedLut = null
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_3D, lutTexture)
+        for (parameter in listOf(GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_TEXTURE_MAG_FILTER)) {
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, parameter, GLES30.GL_LINEAR)
+        }
+        for (parameter in listOf(GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_TEXTURE_WRAP_R)) {
+            GLES30.glTexParameteri(GLES30.GL_TEXTURE_3D, parameter, GLES30.GL_CLAMP_TO_EDGE)
+        }
+        for (texture in names.copyOf(3)) {
             GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
             GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
@@ -189,16 +291,43 @@ class PhotoRenderer(private val tileSize: Int = 2048) {
         check(error == GLES30.GL_NO_ERROR) { "OpenGL error $error during $step" }
     }
 
-    private companion object {
-        const val VERTEX = """#version 300 es
+    internal companion object {
+        private const val CURVE_SIZE = 256
+
+        /** What a color wheel adds to the pixels of its tonal range. */
+        fun gradeShift(wheel: Wheel): FloatArray {
+            val sector = (wheel.hue % 360f + 360f) % 360f / 60f
+            val x = 1f - abs(sector % 2f - 1f)
+            val rgb = when (sector.toInt()) {
+                0 -> floatArrayOf(1f, x, 0f)
+                1 -> floatArrayOf(x, 1f, 0f)
+                2 -> floatArrayOf(0f, 1f, x)
+                3 -> floatArrayOf(0f, x, 1f)
+                4 -> floatArrayOf(x, 0f, 1f)
+                else -> floatArrayOf(1f, 0f, x)
+            }
+            // Removing the brightness of the hue leaves a pure tint; luminance is set separately.
+            val luma = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]
+            return FloatArray(3) { (rgb[it] - luma) * wheel.amount / 100f * 0.35f + wheel.luminance / 100f * 0.25f }
+        }
+
+        private const val VERTEX = """#version 300 es
 void main() {
     vec2 corner = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
     gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0);
 }"""
 
         // Row 0 of the framebuffer is read back as the top row of the bitmap, so no flip is needed.
-        const val FRAGMENT = """#version 300 es
+        private const val FRAGMENT = """#version 300 es
 precision highp float;
+precision highp sampler3D;
+uniform int uLinear, uHasCurves, uHasMixer;
+uniform sampler2D uCurves;
+uniform sampler3D uLut;
+uniform float uLutAmount, uLutSize;
+uniform vec3 uLutMin, uLutMax;
+uniform vec3 uMixer[8];
+uniform vec3 uGradeShadows, uGradeMidtones, uGradeHighlights;
 uniform sampler2D uImage;
 uniform vec2 uSize;
 uniform vec2 uOrigin;
@@ -217,6 +346,51 @@ vec3 toSrgb(vec3 c) {
     return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
 }
 
+const float BAND_HUES[9] = float[9](0.0, 30.0, 60.0, 120.0, 180.0, 240.0, 270.0, 300.0, 360.0);
+
+vec3 toHsl(vec3 c) {
+    float high = max(c.r, max(c.g, c.b));
+    float low = min(c.r, min(c.g, c.b));
+    float l = (high + low) / 2.0;
+    float d = high - low;
+    if (d < 1e-5) return vec3(0.0, 0.0, l);
+    float s = d / (1.0 - abs(2.0 * l - 1.0) + 1e-6);
+    float h;
+    if (high == c.r) h = mod((c.g - c.b) / d, 6.0);
+    else if (high == c.g) h = (c.b - c.r) / d + 2.0;
+    else h = (c.r - c.g) / d + 4.0;
+    return vec3(h * 60.0, clamp(s, 0.0, 1.0), l);
+}
+
+vec3 fromHsl(vec3 hsl) {
+    float chroma = (1.0 - abs(2.0 * hsl.z - 1.0)) * hsl.y;
+    float h = mod(hsl.x, 360.0) / 60.0;
+    float x = chroma * (1.0 - abs(mod(h, 2.0) - 1.0));
+    vec3 c = h < 1.0 ? vec3(chroma, x, 0.0) : h < 2.0 ? vec3(x, chroma, 0.0) : h < 3.0 ? vec3(0.0, chroma, x)
+        : h < 4.0 ? vec3(0.0, x, chroma) : h < 5.0 ? vec3(x, 0.0, chroma) : vec3(chroma, 0.0, x);
+    return c + hsl.z - chroma / 2.0;
+}
+
+// Each hue is shared between its two neighboring bands, so the eight ranges blend without seams.
+vec3 mixColors(vec3 c) {
+    vec3 hsl = toHsl(c);
+    int i = 0;
+    while (i < 7 && hsl.x >= BAND_HUES[i + 1]) i++;
+    float t = smoothstep(BAND_HUES[i], BAND_HUES[i + 1], hsl.x);
+    vec3 shift = mix(uMixer[i], uMixer[i == 7 ? 0 : i + 1], t);
+    // Grays have no hue of their own, so they are left alone.
+    float strength = smoothstep(0.0, 0.25, hsl.y);
+    hsl.x += shift.x * 30.0 * strength;
+    hsl.y = clamp(hsl.y * (1.0 + shift.y), 0.0, 1.0);
+    hsl.z = clamp(hsl.z + shift.z * 0.25 * strength, 0.0, 1.0);
+    return fromHsl(hsl);
+}
+
+float curve(float value, int channel) {
+    vec4 sampled = texture(uCurves, vec2((value * 255.0 + 0.5) / 256.0, 0.5));
+    return channel == 0 ? sampled.r : channel == 1 ? sampled.g : sampled.b;
+}
+
 void main() {
     vec2 uv = (uOrigin + gl_FragCoord.xy) / uSize;
     vec2 p = uv;
@@ -225,7 +399,8 @@ void main() {
     else if (uTurns == 2) p = 1.0 - p;
     else if (uTurns == 3) p = vec2(1.0 - p.y, p.x);
 
-    vec3 c = toLinear(texture(uImage, p).rgb);
+    vec3 c = texture(uImage, p).rgb;
+    if (uLinear == 0) c = toLinear(c);
 
     // White balance and exposure act on light, so they are applied in linear space.
     c *= vec3(1.0 + 0.30 * uTemperature, 1.0, 1.0 - 0.30 * uTemperature);
@@ -241,7 +416,19 @@ void main() {
     if (uContrast > 0.0) g = mix(g, g * g * (3.0 - 2.0 * g), uContrast);
     else g = mix(g, 0.5 + (g - 0.5) * 0.5, -uContrast);
 
-    g = mix(vec3(dot(g, LUMA)), g, 1.0 + uSaturation);
+    g = clamp(mix(vec3(dot(g, LUMA)), g, 1.0 + uSaturation), 0.0, 1.0);
+
+    if (uHasCurves == 1) g = vec3(curve(g.r, 0), curve(g.g, 1), curve(g.b, 2));
+    if (uHasMixer == 1) g = clamp(mixColors(g), 0.0, 1.0);
+
+    float t = dot(g, LUMA);
+    g += uGradeShadows * (1.0 - t) * (1.0 - t) + uGradeMidtones * 2.0 * t * (1.0 - t) + uGradeHighlights * t * t;
+    g = clamp(g, 0.0, 1.0);
+
+    if (uLutAmount > 0.0) {
+        vec3 inside = clamp((g - uLutMin) / (uLutMax - uLutMin), 0.0, 1.0);
+        g = mix(g, texture(uLut, (inside * (uLutSize - 1.0) + 0.5) / uLutSize).rgb, uLutAmount);
+    }
 
     float d = length(uv - 0.5) / 0.7071;
     g *= 1.0 - 0.7 * uVignette * smoothstep(0.35, 1.0, d);

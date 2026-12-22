@@ -27,6 +27,10 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import io.github.linuxkernel44.optiq.camera.engine.CameraEngine
@@ -50,10 +54,13 @@ fun Viewfinder(
     displayDegrees: Int,
     showGrid: Boolean,
     showLevel: Boolean,
+    assist: AssistOptions,
 ) {
     val level by rememberLevel(displayDegrees)
     var focusPoint by remember { mutableStateOf<Offset?>(null) }
     val degrees by rememberUpdatedState(displayDegrees)
+    var preview by remember { mutableStateOf<PreviewView?>(null) }
+    val aids = rememberAssistFrame(preview, assist)
     LaunchedEffect(focusPoint) {
         if (focusPoint != null) {
             delay(1200)
@@ -78,6 +85,12 @@ fun Viewfinder(
         }
         val y = if (landscape) (maxHeight - height) / 2 else minOf(top, maxHeight - height)
 
+        // In landscape the histogram has to clear the left rail and the row of output choices.
+        val cutout = WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
+            .asPaddingValues().calculateLeftPadding(LocalLayoutDirection.current)
+        val histogramX = if (landscape) maxOf(10.dp, cutout + LeftRail + 8.dp - x) else 10.dp
+        val histogramY = if (landscape) 92.dp else 10.dp
+
         // The same call site in both orientations keeps one surface alive while rotating.
         Box(
             Modifier
@@ -96,11 +109,12 @@ fun Viewfinder(
                 },
         ) {
             AndroidView(
-                factory = { context -> PreviewView(context) { engine.attach(it) } },
+                factory = { context -> PreviewView(context) { engine.attach(it) }.also { preview = it } },
                 update = { it.update(buffer, displayDegrees) },
                 modifier = Modifier.fillMaxSize(),
             )
             Canvas(Modifier.fillMaxSize()) {
+                if (aids != null) drawAssist(aids, assist, Offset(histogramX.toPx(), histogramY.toPx()))
                 if (showGrid) {
                     val line = Color.White.copy(alpha = 0.5f)
                     for (i in 1..2) {

@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
@@ -29,6 +32,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +51,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -65,7 +71,9 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class Tab(val title: String) { LIGHT("Light"), COLOR("Color"), EFFECTS("Effects"), GEOMETRY("Geometry") }
+private enum class Tab(val title: String) {
+    LIGHT("Light"), COLOR("Color"), CURVES("Curves"), MIXER("Mixer"), GRADE("Grade"), EFFECTS("Effects"), GEOMETRY("Geometry"), LOOKS("Looks")
+}
 
 private val SidePanel = 330.dp
 private val BottomPanel = 344.dp
@@ -97,18 +105,38 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onLeave: () -> Unit) {
     val insets = safe.asPaddingValues()
     val direction = LocalLayoutDirection.current
 
+    val stage = Modifier.padding(
+        start = insets.calculateStartPadding(direction) + 10.dp,
+        end = insets.calculateEndPadding(direction) + if (landscape) SidePanel + 20.dp else 10.dp,
+        top = insets.calculateTopPadding() + 64.dp,
+        bottom = insets.calculateBottomPadding() + if (landscape) 10.dp else BottomPanel + 20.dp,
+    )
+
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Background(neutral)
-            Stage(
-                state,
-                Modifier.padding(
-                    start = insets.calculateStartPadding(direction) + 10.dp,
-                    end = insets.calculateEndPadding(direction) + if (landscape) SidePanel + 20.dp else 10.dp,
-                    top = insets.calculateTopPadding() + 64.dp,
-                    bottom = insets.calculateBottomPadding() + if (landscape) 10.dp else BottomPanel + 20.dp,
-                ),
-            )
+            Stage(state, stage)
+        }
+
+        // Scopes sit over the top corner of the picture; tapping goes through the three kinds and off.
+        Box(stage) {
+            val scope = state.scopeImage
+            val describe = Modifier
+                .padding(4.dp)
+                .semantics { contentDescription = "Scope: ${state.scope?.title ?: "off"}. Tap to change." }
+            if (scope == null) {
+                Pill("Scope", model::cycleScope, describe, selected = state.scope != null)
+            } else {
+                Image(
+                    scope,
+                    contentDescription = null,
+                    describe
+                        .width(150.dp)
+                        .height(100.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable(onClick = model::cycleScope),
+                )
+            }
         }
 
         Row(
@@ -171,7 +199,15 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onLeave: () -> Unit) {
                 Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                key(tab) { Controls(tab, state.adjustments, model, backdrop) }
+                key(tab) {
+                    when (tab) {
+                        Tab.CURVES -> CurveTool(state.adjustments.curves, model)
+                        Tab.MIXER -> MixerTool(state.adjustments.mixer, model, backdrop)
+                        Tab.GRADE -> GradeTool(model, state, backdrop)
+                        Tab.LOOKS -> LooksTool(model, state, backdrop)
+                        else -> Controls(tab, state.adjustments, model, backdrop)
+                    }
+                }
             }
         }
 
@@ -210,7 +246,16 @@ private fun Stage(state: PhotoState, modifier: Modifier) {
     ) {
         val preview = state.preview
         if (preview == null) {
-            if (state.message == null) CircularProgressIndicator()
+            if (state.failed) {
+                Text(
+                    "This photo could not be opened. It may be damaged, or in a format that is not supported.",
+                    Modifier.padding(24.dp),
+                    color = androidx.compose.ui.graphics.Color.White,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                CircularProgressIndicator()
+            }
         } else {
             Image(
                 preview,
@@ -270,7 +315,7 @@ private fun Controls(tab: Tab, adjustments: Adjustments, model: PhotoViewModel, 
         Tab.LIGHT -> LIGHT
         Tab.COLOR -> COLOR
         Tab.EFFECTS -> EFFECTS
-        Tab.GEOMETRY -> emptyList()
+        else -> emptyList()
     }
     sliders.forEach { slider ->
         key(slider.label) {

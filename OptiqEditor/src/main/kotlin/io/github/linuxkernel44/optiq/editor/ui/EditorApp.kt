@@ -15,9 +15,12 @@ import java.io.Serializable
 
 data class Document(val uri: String, val video: Boolean) : Serializable
 
-/** [incoming] is what another app asked to edit; leaving it returns to that app. */
+/**
+ * [incoming] is what another app asked to edit; leaving it returns to that app.
+ * [openLibrary] starts in the library, and leaving the library then closes the editor.
+ */
 @Composable
-fun EditorApp(incoming: Document?, onClose: () -> Unit) {
+fun EditorApp(incoming: Document?, openLibrary: Boolean, onClose: () -> Unit) {
     var document by rememberSaveable { mutableStateOf(incoming) }
     val photo: PhotoViewModel = viewModel()
     val video: VideoViewModel = viewModel()
@@ -26,9 +29,14 @@ fun EditorApp(incoming: Document?, onClose: () -> Unit) {
         video.reset()
         if (incoming != null) onClose() else document = null
     }
+    var library by rememberSaveable { mutableStateOf(openLibrary) }
     val current = document
     when {
-        current == null -> HomeScreen(onOpen = { document = it })
+        current == null && library -> LibraryScreen(
+            onOpen = { document = it },
+            onBack = { if (openLibrary) onClose() else library = false },
+        )
+        current == null -> HomeScreen(onOpen = { document = it }, onLibrary = { library = true })
         current.video -> VideoScreen(video, Uri.parse(current.uri), onLeave = leave)
         else -> PhotoScreen(photo, Uri.parse(current.uri), onLeave = leave)
     }

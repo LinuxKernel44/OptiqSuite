@@ -28,6 +28,7 @@ object OptiqIcons {
     val Level = stroke("level", "M2 12h5M17 12h5M12 9a3 3 0 1 0 0.010 0")
     val Timer = stroke("timer", "M12 7a7 7 0 1 0 0.010 0M12 11v3l2 1M9 3h6")
     val Flip = stroke("flip", "M4 9a8 8 0 0 1 14-3l2 2M20 4v4h-4M20 15a8 8 0 0 1-14 3l-2-2M4 20v-4h4")
+    val Sliders = stroke("sliders", "M4 7h9M17 7h3M4 17h3M11 17h9M15 5v4M9 15v4")
     val Info = stroke("info", "M12 3a9 9 0 1 0 0.010 0M12 11v6M12 7.500v0.200")
     val Back = stroke("back", "M15 5l-7 7l7 7")
     val Undo = stroke("undo", "M9 6L4 11l5 5M4 11h10a6 6 0 0 1 6 6v1")

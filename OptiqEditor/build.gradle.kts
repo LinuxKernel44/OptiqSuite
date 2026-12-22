@@ -12,13 +12,14 @@ val signing = Properties().apply { if (signingFile.isFile) signingFile.inputStre
 android {
     namespace = "io.github.linuxkernel44.optiq.editor"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
+    ndkVersion = "29.0.14206865"
 
     defaultConfig {
         applicationId = "io.github.linuxkernel44.optiqeditor"
         minSdk = 31
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 3
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         androidResources.localeFilters += "en"
     }
@@ -32,8 +33,20 @@ android {
         }
     }
 
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.6"
+        }
+    }
+
     buildTypes {
+        debug {
+            // x86_64 for the emulator.
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
+        }
         release {
+            ndk { abiFilters += "arm64-v8a" }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
