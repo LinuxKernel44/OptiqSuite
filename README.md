@@ -34,7 +34,7 @@ import the files if you already have them.
 - **Describe the look** (editor): type or say "warmer", "black and white", "more detail in the
   shadows", and the sliders move. Everything stays adjustable and can be undone.
 
-Without a model, Auto grade and the slider Auto buttons still work.
+Without a model, Auto grade and the per-slider Auto (the sparkle beside each name) still work.
 
 On a Galaxy S10 with the Light model, the first answer takes about 10 seconds more for loading;
 reading a picture then takes 15 to 25 seconds and a typed request about 10. Newer phones are

@@ -52,6 +52,7 @@ import io.github.linuxkernel44.optiq.ui.OptiqIcons
 import io.github.linuxkernel44.optiq.ui.Pill
 import io.github.linuxkernel44.optiq.ui.RoundButton
 import io.github.linuxkernel44.optiq.ui.glass
+import io.github.linuxkernel44.optiq.ui.ToolButton
 
 /** The long edge of the frame the model is shown. Larger is slower and tells it little more. */
 private const val FRAME_EDGE = 384
@@ -77,52 +78,52 @@ fun uprightFrame(preview: PreviewView, degrees: Int): Bitmap? {
     return turned
 }
 
-/** The scene advisor and voice setup: two buttons at the side, and a card with what came of them. */
-@OptIn(ExperimentalLayoutApi::class)
+/** Starts or ends voice setup, asking for the microphone the first time. */
 @Composable
-fun BoxScope.AiControls(
-    state: CameraAiState,
-    camera: CameraState,
-    ai: CameraAi,
-    engine: CameraEngine,
-    backdrop: Backdrop,
-    landscape: Boolean,
-    iconRotation: Float,
-    frame: () -> Bitmap?,
-) {
-    if (camera.recordingSince != null) return
+private fun rememberSpeak(ai: CameraAi): () -> Unit {
     val context = LocalContext.current
     val microphone = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) ai.speak()
     }
-    val speak = {
+    return {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             ai.speak()
         } else {
             microphone.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
+}
+
+@Composable
+fun AdvisorButton(state: CameraAiState, ready: Boolean, ai: CameraAi, iconRotation: Float, frame: () -> Bitmap?) {
+    ToolButton(OptiqIcons.Sparkle, "Scene advisor", { frame()?.let(ai::advise) }, enabled = state.busy == null && ready, rotation = Modifier.rotate(iconRotation))
+}
+
+@Composable
+fun VoiceButton(state: CameraAiState, ai: CameraAi, iconRotation: Float) {
+    val speak = rememberSpeak(ai)
+    if (state.listening) {
+        RoundButton(OptiqIcons.Stop, "Done speaking", speak, size = 44.dp, selected = true, color = OptiqColors.Accent, ink = OptiqColors.OnAccent, rotation = Modifier.rotate(iconRotation))
+    } else {
+        ToolButton(OptiqIcons.Mic, "Voice setup", speak, enabled = state.busy == null, rotation = Modifier.rotate(iconRotation))
+    }
+}
+
+/** What came of the scene advisor or of voice setup. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BoxScope.AiCard(
+    state: CameraAiState,
+    camera: CameraState,
+    ai: CameraAi,
+    engine: CameraEngine,
+    backdrop: Backdrop,
+    landscape: Boolean,
+) {
+    if (camera.recordingSince != null) return
+    val context = LocalContext.current
     val base = WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
     val safe = if (landscape) base else base.union(WindowInsets.statusBarsIgnoringVisibility)
-    val turn = Modifier.rotate(iconRotation)
-    val idle = state.busy == null
-
-    Column(
-        Modifier
-            .align(Alignment.CenterEnd)
-            .windowInsetsPadding(safe)
-            // Clear of the shutter rail in landscape.
-            .padding(end = if (landscape) RightRail else 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        RoundButton(OptiqIcons.Sparkle, "Scene advisor", { frame()?.let(ai::advise) }, enabled = idle && camera.ready, rotation = turn)
-        if (state.listening) {
-            RoundButton(OptiqIcons.Stop, "Done speaking", speak, selected = true, color = OptiqColors.Accent, ink = OptiqColors.OnAccent, rotation = turn)
-        } else {
-            RoundButton(OptiqIcons.Mic, "Voice setup", speak, enabled = idle, rotation = turn)
-        }
-    }
-
     val advice = state.advice
     val text = state.busy ?: state.message
     if (text == null && advice == null) return
@@ -132,13 +133,18 @@ fun BoxScope.AiControls(
             // Below the tool row in portrait; along the bottom when the phone is held sideways.
             .align(if (landscape) Alignment.BottomCenter else Alignment.TopCenter)
             .windowInsetsPadding(safe)
-            .padding(top = if (landscape) 0.dp else 76.dp, bottom = if (landscape) 10.dp else 0.dp, start = 16.dp, end = 16.dp)
+            .padding(
+                top = if (landscape) 0.dp else 68.dp,
+                bottom = if (landscape) 10.dp else 0.dp,
+                start = if (landscape) LeftRail else 16.dp,
+                end = if (landscape) RightRail else 16.dp,
+            )
             .widthIn(max = 380.dp)
             .fillMaxWidth()
-            .glass(backdrop, 24.dp, OptiqColors.Black.copy(alpha = 0.7f))
+            .glass(backdrop, 24.dp, OptiqColors.Black.copy(alpha = 0.74f))
             .heightIn(max = if (landscape) 220.dp else 320.dp)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
+            .padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (advice != null) {
@@ -152,13 +158,16 @@ fun BoxScope.AiControls(
                     raw = camera.rawAvailable && !camera.raw,
                 ),
             )
-            if (advice.subject.any(Char::isLetter)) {
-                Text(advice.subject.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.titleMedium, color = Color.White)
+            Column {
+                if (advice.subject.any(Char::isLetter)) {
+                    Text(advice.subject.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.titleMedium, color = Color.White)
+                }
+                Text("${advice.scene.replaceFirstChar(Char::uppercase)}, ${advice.light}", style = MaterialTheme.typography.bodyMedium, color = OptiqColors.Muted)
             }
-            Text("${advice.scene.replaceFirstChar(Char::uppercase)} · ${advice.light}", style = MaterialTheme.typography.labelMedium, color = OptiqColors.Accent)
             Text(advice.tip, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodyLarge, color = Color.White)
             if (suggestions.isNotEmpty()) {
-                Text(suggestions.joinToString("\n") { it.label }, style = MaterialTheme.typography.bodyMedium, color = OptiqColors.Muted)
+                // What "Apply" will change, in the color of things that are set.
+                Text(suggestions.joinToString("\n") { it.label }, style = MaterialTheme.typography.labelLarge, color = OptiqColors.Accent)
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (suggestions.isNotEmpty()) {

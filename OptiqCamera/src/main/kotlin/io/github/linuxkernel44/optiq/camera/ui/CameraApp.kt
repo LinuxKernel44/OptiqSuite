@@ -52,6 +52,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 
 @Composable
 fun CameraApp(model: CameraViewModel) {
@@ -238,18 +240,21 @@ private fun CameraScreen(model: CameraViewModel) {
                     Toast.makeText(context, "Install the latest OptiqEditor to see your library", Toast.LENGTH_LONG).show()
                 }
             },
+            advisor = {
+                if (state.recordingSince == null) {
+                    AdvisorButton(aiState, state.ready, model.ai, iconRotation) {
+                        viewfinder?.let { uprightFrame(it, (orientation + displayDegrees) % 360) }
+                    }
+                } else {
+                    Spacer(Modifier.size(44.dp))
+                }
+            },
+            voice = {
+                if (state.recordingSince == null) VoiceButton(aiState, model.ai, iconRotation) else Spacer(Modifier.size(44.dp))
+            },
         )
 
-        AiControls(
-            state = aiState,
-            camera = state,
-            ai = model.ai,
-            engine = engine,
-            backdrop = backdrop,
-            landscape = landscape,
-            iconRotation = iconRotation,
-            frame = { viewfinder?.let { uprightFrame(it, (orientation + displayDegrees) % 360) } },
-        )
+        AiCard(aiState, state, model.ai, engine, backdrop, landscape)
 
         if (countdown > 0) {
             Text(

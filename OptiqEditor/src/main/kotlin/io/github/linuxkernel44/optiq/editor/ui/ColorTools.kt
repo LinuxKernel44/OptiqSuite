@@ -45,7 +45,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
 import io.github.linuxkernel44.optiq.editor.photo.ColorBand
 import io.github.linuxkernel44.optiq.editor.photo.Curve
 import io.github.linuxkernel44.optiq.editor.photo.CurvePoint
@@ -63,6 +62,8 @@ import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import androidx.compose.ui.geometry.CornerRadius
+import io.github.linuxkernel44.optiq.ui.TextTabs
 
 private enum class Channel(val title: String, val color: Color) {
     ALL("All", Color.White), RED("Red", Color(0xFFFF6B6B)), GREEN("Green", Color(0xFF5FE08A)), BLUE("Blue", Color(0xFF6EA8FF));
@@ -84,7 +85,7 @@ private enum class Channel(val title: String, val color: Color) {
 
 @Composable
 private fun PillRow(content: @Composable () -> Unit) {
-    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { content() }
 }
 
 /** Drag on the curve to bend it; dragging away from a point adds one. */
@@ -101,11 +102,7 @@ fun CurveTool(curves: Curves, model: PhotoViewModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        PillRow {
-            Channel.entries.forEach {
-                Pill(it.title, { channel = it }, selected = channel == it, color = it.color, ink = OptiqColors.Black)
-            }
-        }
+        TextTabs(Channel.entries, channel, { it.title }, { channel = it }, color = { it.color })
         Canvas(
             Modifier
                 .fillMaxWidth()
@@ -132,7 +129,7 @@ fun CurveTool(curves: Curves, model: PhotoViewModel) {
                     }
                 },
         ) {
-            drawRect(Color.Black.copy(alpha = 0.4f))
+            drawRoundRect(Color.Black, cornerRadius = CornerRadius(8.dp.toPx()))
             val guide = Color.White.copy(alpha = 0.18f)
             for (i in 1..3) {
                 drawLine(guide, Offset(size.width * i / 4, 0f), Offset(size.width * i / 4, size.height))
@@ -178,7 +175,7 @@ fun CurveTool(curves: Curves, model: PhotoViewModel) {
 
 /** Hue, saturation and luminance of eight color ranges. */
 @Composable
-fun MixerTool(mixer: List<Hsl>, model: PhotoViewModel, backdrop: Backdrop) {
+fun MixerTool(mixer: List<Hsl>, model: PhotoViewModel) {
     var band by rememberSaveable { mutableStateOf(ColorBand.RED) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         // All eight share the width, so none is hidden off the edge on a narrow phone.
@@ -207,22 +204,22 @@ fun MixerTool(mixer: List<Hsl>, model: PhotoViewModel, backdrop: Backdrop) {
                 }
             }
         }
-        Text(band.title, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleMedium, color = Color.White)
+        Text(band.title, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleMedium, color = Color.White)
         val current = mixer[band.ordinal]
         key(band) {
             val target = band.ordinal
             fun set(change: (Hsl) -> Hsl) = model.change { a ->
                 a.copy(mixer = a.mixer.mapIndexed { i, value -> if (i == target) change(value) else value })
             }
-            AmountSlider("Hue", current.hue, backdrop, model) { v -> set { it.copy(hue = v) } }
-            AmountSlider("Saturation", current.saturation, backdrop, model) { v -> set { it.copy(saturation = v) } }
-            AmountSlider("Luminance", current.luminance, backdrop, model) { v -> set { it.copy(luminance = v) } }
+            AmountSlider("Hue", current.hue, model) { v -> set { it.copy(hue = v) } }
+            AmountSlider("Saturation", current.saturation, model) { v -> set { it.copy(saturation = v) } }
+            AmountSlider("Luminance", current.luminance, model) { v -> set { it.copy(luminance = v) } }
         }
     }
 }
 
 @Composable
-private fun AmountSlider(label: String, value: Float, backdrop: Backdrop, model: PhotoViewModel, onChange: (Float) -> Unit) {
+private fun AmountSlider(label: String, value: Float, model: PhotoViewModel, onChange: (Float) -> Unit) {
     val whole = value.roundToInt()
     LabeledSlider(
         label = label,
@@ -230,7 +227,6 @@ private fun AmountSlider(label: String, value: Float, backdrop: Backdrop, model:
         valueText = if (whole > 0) "+$whole" else "$whole",
         range = -100f..100f,
         origin = 0f,
-        backdrop = backdrop,
         onChange = onChange,
         onRelease = model::commit,
     )
@@ -240,7 +236,7 @@ private enum class Tones(val title: String) { SHADOWS("Shadows"), MIDTONES("Midt
 
 /** Color wheels for the dark, middle and bright parts of the picture. */
 @Composable
-fun GradeTool(model: PhotoViewModel, state: PhotoState, backdrop: Backdrop) {
+fun GradeTool(model: PhotoViewModel, state: PhotoState) {
     var tones by rememberSaveable { mutableStateOf(Tones.SHADOWS) }
     val grade = state.adjustments.grade
     val wheel = when (tones) {
@@ -260,11 +256,7 @@ fun GradeTool(model: PhotoViewModel, state: PhotoState, backdrop: Backdrop) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        PillRow {
-            Tones.entries.forEach {
-                Pill(it.title, { tones = it }, selected = tones == it, color = Color.White, ink = OptiqColors.Black)
-            }
-        }
+        TextTabs(Tones.entries, tones, { it.title }, { tones = it })
         Canvas(
             Modifier
                 .size(130.dp)
@@ -303,7 +295,7 @@ fun GradeTool(model: PhotoViewModel, state: PhotoState, backdrop: Backdrop) {
         }
         key(tones) {
             val target = tones
-            AmountSlider("Luminance", wheel.luminance, backdrop, model) { v -> set(target) { it.copy(luminance = v) } }
+            AmountSlider("Luminance", wheel.luminance, model) { v -> set(target) { it.copy(luminance = v) } }
         }
         Pill(
             "Reset wheel",
@@ -318,7 +310,7 @@ fun GradeTool(model: PhotoViewModel, state: PhotoState, backdrop: Backdrop) {
 
 /** LUTs and Lightroom presets. */
 @Composable
-fun LooksTool(model: PhotoViewModel, state: PhotoState, backdrop: Backdrop) {
+fun LooksTool(model: PhotoViewModel, state: PhotoState) {
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importLook(uri)
     }
@@ -346,7 +338,6 @@ fun LooksTool(model: PhotoViewModel, state: PhotoState, backdrop: Backdrop) {
                 valueText = "${adjustments.lutAmount.roundToInt()}%",
                 range = 0f..100f,
                 origin = 0f,
-                backdrop = backdrop,
                 onChange = { v -> model.change { it.copy(lutAmount = v) } },
                 onRelease = model::commit,
             )
@@ -362,8 +353,8 @@ fun LooksTool(model: PhotoViewModel, state: PhotoState, backdrop: Backdrop) {
 
 @Composable
 private fun Heading(text: String) =
-    Text(text, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.titleMedium, color = Color.White)
+    Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleMedium, color = Color.White)
 
 @Composable
 private fun Hint(text: String) =
-    Text(text, Modifier.padding(horizontal = 8.dp), style = MaterialTheme.typography.bodyMedium, color = Color.White)
+    Text(text, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyMedium, color = OptiqColors.Muted)

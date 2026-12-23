@@ -42,8 +42,8 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Space kept for the tool rail and the shutter rail in landscape. */
-val LeftRail = 76.dp
-val RightRail = 188.dp
+val LeftRail = 64.dp
+val RightRail = 184.dp
 
 @Composable
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
@@ -77,7 +77,7 @@ fun Viewfinder(
             height = maxHeight
             width = height * ratio
         }
-        val top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 68.dp
+        val top = WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding() + 60.dp
         val x = if (landscape) {
             val free = maxWidth - LeftRail - RightRail - width
             if (free >= 0.dp) LeftRail + free / 2 else (maxWidth - width) / 2
@@ -90,7 +90,7 @@ fun Viewfinder(
         val cutout = WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
             .asPaddingValues().calculateLeftPadding(LocalLayoutDirection.current)
         val histogramX = if (landscape) maxOf(10.dp, cutout + LeftRail + 8.dp - x) else 10.dp
-        val histogramY = if (landscape) 92.dp else 10.dp
+        val histogramY = if (landscape) 64.dp else 10.dp
 
         // The same call site in both orientations keeps one surface alive while rotating.
         Box(
@@ -122,7 +122,7 @@ fun Viewfinder(
             Canvas(Modifier.fillMaxSize()) {
                 if (aids != null) drawAssist(aids, assist, Offset(histogramX.toPx(), histogramY.toPx()))
                 if (showGrid) {
-                    val line = Color.White.copy(alpha = 0.5f)
+                    val line = Color.White.copy(alpha = 0.28f)
                     for (i in 1..2) {
                         drawLine(line, Offset(size.width * i / 3, 0f), Offset(size.width * i / 3, size.height), 1.dp.toPx())
                         drawLine(line, Offset(0f, size.height * i / 3), Offset(size.width, size.height * i / 3), 1.dp.toPx())
@@ -131,21 +131,28 @@ fun Viewfinder(
                 when (val reading = level.takeIf { showLevel }) {
                     is Level.Horizon -> {
                         val tilt = reading.angle - (reading.angle / 90f).roundToInt() * 90f
-                        val color = if (abs(tilt) < 0.8f) OptiqColors.Accent else Color.White
-                        val half = size.minDimension * 0.22f
+                        val level = abs(tilt) < 0.8f
+                        val color = if (level) OptiqColors.Accent else Color.White
+                        val half = size.minDimension * 0.16f
+                        val tick = 14.dp.toPx()
+                        val gap = 6.dp.toPx()
+                        // Two fixed marks show level; the line between them follows the horizon.
+                        val fixed = if (level) OptiqColors.Accent else Color.White.copy(alpha = 0.55f)
+                        val across = (reading.angle / 90f).roundToInt() * 90f
+                        rotate(across) {
+                            drawLine(fixed, Offset(center.x - half - gap - tick, center.y), Offset(center.x - half - gap, center.y), 1.5.dp.toPx())
+                            drawLine(fixed, Offset(center.x + half + gap, center.y), Offset(center.x + half + gap + tick, center.y), 1.5.dp.toPx())
+                        }
                         rotate(reading.angle) {
-                            drawLine(color, Offset(center.x - half, center.y), Offset(center.x + half, center.y), 2.5.dp.toPx())
+                            drawLine(color, Offset(center.x - half, center.y), Offset(center.x + half, center.y), 1.5.dp.toPx())
                         }
                     }
                     is Level.TopDown -> {
-                        // Two crosses that coincide when the sensor is parallel to the ground.
+                        // A bubble that sits in the ring when the sensor is parallel to the ground.
                         val bubble = center + Offset(reading.x, reading.y) * (size.minDimension * 0.5f)
-                        val color = if (hypot(reading.x, reading.y) < 0.02f) OptiqColors.Accent else Color.White
-                        val arm = 14.dp.toPx()
-                        for ((at, tint) in listOf(center to Color.White.copy(alpha = 0.6f), bubble to color)) {
-                            drawLine(tint, at - Offset(arm, 0f), at + Offset(arm, 0f), 2.5.dp.toPx())
-                            drawLine(tint, at - Offset(0f, arm), at + Offset(0f, arm), 2.5.dp.toPx())
-                        }
+                        val flat = hypot(reading.x, reading.y) < 0.02f
+                        drawCircle(if (flat) OptiqColors.Accent else Color.White.copy(alpha = 0.6f), 13.dp.toPx(), center, style = Stroke(1.5.dp.toPx()))
+                        drawCircle(if (flat) OptiqColors.Accent else Color.White, 7.dp.toPx(), bubble)
                     }
                     null -> Unit
                 }

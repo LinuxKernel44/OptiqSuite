@@ -17,7 +17,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,7 +32,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -70,10 +68,12 @@ import io.github.linuxkernel44.optiq.editor.library.Ratings
 import io.github.linuxkernel44.optiq.editor.library.filter
 import io.github.linuxkernel44.optiq.ui.OptiqIcons
 import io.github.linuxkernel44.optiq.ui.Pill
-import io.github.linuxkernel44.optiq.ui.RoundButton
 import io.github.linuxkernel44.optiq.ui.glass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import io.github.linuxkernel44.optiq.ui.OptiqColors
+import io.github.linuxkernel44.optiq.ui.TextTabs
+import io.github.linuxkernel44.optiq.ui.ToolButton
 
 private enum class Access { ALL, SELECTED, NONE }
 
@@ -132,20 +132,25 @@ fun LibraryScreen(onOpen: (Document) -> Unit, onBack: () -> Unit) {
         ) {
             val heading: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RoundButton(OptiqIcons.Back, "Back", onBack)
-                    Text("Library", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                    ToolButton(OptiqIcons.Back, "Back", onBack)
+                    Text("Library", style = MaterialTheme.typography.titleLarge, color = Color.White)
                 }
             }
             val filters: @Composable () -> Unit = {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("All", { kind = null }, selected = kind == null)
-                    Pill("Photos", { kind = Kind.PHOTO }, selected = kind == Kind.PHOTO)
-                    Pill("Videos", { kind = Kind.VIDEO }, selected = kind == Kind.VIDEO)
-                    Pill("RAW", { kind = Kind.RAW }, selected = kind == Kind.RAW)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextTabs(
+                        listOf(null, Kind.PHOTO, Kind.VIDEO, Kind.RAW),
+                        kind,
+                        { if (it == null) "All" else if (it == Kind.PHOTO) "Photos" else if (it == Kind.VIDEO) "Videos" else "RAW" },
+                        { kind = it },
+                        Modifier.weight(1f, fill = false),
+                    )
                     Pill(
                         if (minRating == 0) "Any rating" else "$minRating★ and up",
                         { minRating = (minRating + 1) % 6 },
                         selected = minRating > 0,
+                        color = OptiqColors.Accent,
+                        ink = OptiqColors.OnAccent,
                     )
                 }
             }
@@ -160,7 +165,7 @@ fun LibraryScreen(onOpen: (Document) -> Unit, onBack: () -> Unit) {
                 filters()
             }
             if (access != Access.ALL) {
-                Column(Modifier.fillMaxWidth().glass(backdrop, 24.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(OptiqColors.Surface).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         if (access == Access.SELECTED) {
                             "Only the items you selected are shown, besides this app's exports."
@@ -189,10 +194,10 @@ fun LibraryScreen(onOpen: (Document) -> Unit, onBack: () -> Unit) {
                     color = Color.White,
                 )
                 else -> LazyVerticalGrid(
-                    GridCells.Adaptive(104.dp),
-                    Modifier.weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    GridCells.Adaptive(112.dp),
+                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     items(shown, key = { it.uri }) { item ->
                         Tile(
@@ -232,7 +237,7 @@ fun LibraryScreen(onOpen: (Document) -> Unit, onBack: () -> Unit) {
                                     .semantics { contentDescription = "$star stars" }
                                     .padding(horizontal = 8.dp, vertical = 6.dp),
                             ) {
-                                Text(if (star <= rating) "★" else "☆", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                                Text(if (star <= rating) "★" else "☆", style = MaterialTheme.typography.headlineMedium, color = if (star <= rating) OptiqColors.Accent else Color.White)
                             }
                         }
                     }
@@ -265,9 +270,8 @@ private fun Tile(item: LibraryItem, rating: Int, onClick: () -> Unit, onLongClic
     }
     Box(
         Modifier
-            .aspectRatio(3f / 4f)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.12f))
+            .aspectRatio(1f)
+            .background(OptiqColors.Surface)
             .combinedClickable(role = Role.Button, onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Rate or share")
             .semantics { contentDescription = "${item.kind.title}, $rating stars" },
     ) {

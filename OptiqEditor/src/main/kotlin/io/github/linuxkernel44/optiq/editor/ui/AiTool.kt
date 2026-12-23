@@ -40,6 +40,7 @@ import io.github.linuxkernel44.optiq.ui.OptiqColors
 import io.github.linuxkernel44.optiq.ui.OptiqIcons
 import io.github.linuxkernel44.optiq.ui.Pill
 import io.github.linuxkernel44.optiq.ui.RoundButton
+import io.github.linuxkernel44.optiq.ui.ToolButton
 
 private val WISHES = listOf("Cinematic", "Warmer", "Golden hour", "Soft and airy", "Black and white", "More detail in the shadows")
 
@@ -88,8 +89,8 @@ fun AiTool(model: PhotoViewModel, state: PhotoState, onModels: () -> Unit) {
             Pill("Get an AI model", onModels, icon = OptiqIcons.Sparkle)
         } else if (ai.busy == null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.16f)).padding(horizontal = 16.dp, vertical = 13.dp)) {
-                    if (ai.wish.isEmpty()) Text("Describe the look", style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.7f))
+                Box(Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(OptiqColors.Raised).padding(horizontal = 16.dp, vertical = 13.dp)) {
+                    if (ai.wish.isEmpty()) Text("Describe the look", style = MaterialTheme.typography.bodyMedium, color = OptiqColors.Muted)
                     BasicTextField(
                         ai.wish,
                         model::type,
@@ -107,12 +108,15 @@ fun AiTool(model: PhotoViewModel, state: PhotoState, onModels: () -> Unit) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 WISHES.forEach { wish -> Pill(wish, { model.wish(wish) }) }
             }
-            Text(
-                "Everything runs on your phone" + if (ai.voice) "." else ". Add the voice model to speak instead of typing.",
-                style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.7f),
-            )
-            Pill("AI models", onModels)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Everything runs on your phone" + if (ai.voice) "." else ". Add the voice model to speak instead of typing.",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OptiqColors.Muted,
+                )
+                ToolButton(OptiqIcons.Sliders, "AI models", onModels)
+            }
         }
     }
 }

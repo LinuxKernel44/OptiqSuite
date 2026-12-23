@@ -15,9 +15,13 @@ import androidx.compose.ui.unit.sp
 /** Black and graphite, so that only the pictures carry color, with one accent for what is set. */
 object OptiqColors {
     val Black = Color(0xFF000000)
-    val Surface = Color(0xFF161618)
+    /** Panels that hold controls. */
+    val Surface = Color(0xFF111113)
+
+    /** Buttons and fields that sit on a panel. */
+    val Raised = Color(0xFF222226)
     val Hairline = Color(0x1FFFFFFF)
-    val Muted = Color(0xFF9A9AA0)
+    val Muted = Color(0xFF8E8E96)
     val Accent = Color(0xFFFFC53D)
     val OnAccent = Color(0xFF1C1300)
     val Record = Color(0xFFFF453A)
@@ -42,8 +46,9 @@ private fun variableFamily(resource: Int) = FontFamily(
 val SoraFamily = variableFamily(R.font.sora)
 val InterFamily = variableFamily(R.font.inter)
 
+/** Figures all take the same width, so that a changing value does not shift what is around it. */
 private fun body(size: Int, weight: FontWeight = FontWeight.Medium) =
-    TextStyle(fontFamily = InterFamily, fontSize = size.sp, fontWeight = weight, lineHeight = (size + 6).sp)
+    TextStyle(fontFamily = InterFamily, fontSize = size.sp, fontWeight = weight, lineHeight = (size + 6).sp, fontFeatureSettings = "tnum")
 
 private fun head(size: Int) =
     TextStyle(fontFamily = SoraFamily, fontSize = size.sp, fontWeight = FontWeight.Bold, lineHeight = (size + 7).sp)

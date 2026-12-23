@@ -9,21 +9,10 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -39,7 +28,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -55,12 +43,11 @@ import io.github.linuxkernel44.optiq.ui.OptiqColors
 import io.github.linuxkernel44.optiq.ui.OptiqIcons
 import io.github.linuxkernel44.optiq.ui.Pill
 import io.github.linuxkernel44.optiq.ui.RoundButton
-import io.github.linuxkernel44.optiq.ui.glass
 import kotlinx.coroutines.delay
 import java.util.Locale
+import io.github.linuxkernel44.optiq.ui.ToolButton
 
-private val SidePanel = 330.dp
-private val BottomPanel = 268.dp
+private val BottomPanel = 250.dp
 
 private fun clock(ms: Long): String =
     String.format(Locale.US, "%d:%02d.%d", ms / 60_000, ms / 1000 % 60, ms / 100 % 10)
@@ -91,22 +78,12 @@ fun VideoScreen(model: VideoViewModel, uri: Uri, onLeave: () -> Unit) {
 
     val landscape = isLandscape()
     val backdrop = rememberLayerBackdrop()
-    val safe = WindowInsets.safeDrawing
-    val insets = safe.asPaddingValues()
-    val direction = LocalLayoutDirection.current
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             Background(neutral = false)
             BoxWithConstraints(
-                Modifier
-                    .fillMaxSize()
-                    .padding(
-                        start = insets.calculateStartPadding(direction) + 10.dp,
-                        end = insets.calculateEndPadding(direction) + if (landscape) SidePanel + 20.dp else 10.dp,
-                        top = insets.calculateTopPadding() + 64.dp,
-                        bottom = insets.calculateBottomPadding() + if (landscape) 10.dp else BottomPanel + 20.dp,
-                    ),
+                Modifier.fillMaxSize().padding(stagePadding(landscape, BottomPanel)),
                 contentAlignment = Alignment.Center,
             ) {
                 var width = maxWidth
@@ -123,93 +100,63 @@ fun VideoScreen(model: VideoViewModel, uri: Uri, onLeave: () -> Unit) {
             }
         }
 
-        Row(
-            Modifier
-                .align(Alignment.TopStart)
-                .windowInsetsPadding(safe.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .padding(end = if (landscape) SidePanel + 20.dp else 0.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoundButton(OptiqIcons.Back, "Back", leave)
-            Spacer(Modifier.weight(1f))
-            RoundButton(
+        TopBar(landscape, leave) {
+            ToolButton(
                 if (state.muted) OptiqIcons.Muted else OptiqIcons.Sound,
                 if (state.muted) "Sound removed. Keep sound" else "Sound kept. Remove sound",
                 model::toggleMute,
                 selected = state.muted,
-                color = OptiqColors.Accent,
-                ink = OptiqColors.OnAccent,
             )
             if (state.exporting) {
-                Pill("Cancel ${state.progress}%", model::cancelExport)
+                Pill("Cancel ${state.progress}%", model::cancelExport, Modifier.padding(start = 4.dp))
             } else {
-                Pill("Export", model::export, selected = true, enabled = state.durationMs > 0)
+                Pill("Export", model::export, Modifier.padding(start = 4.dp), selected = true, enabled = state.durationMs > 0)
             }
         }
 
-        val panel = if (landscape) {
-            Modifier
-                .align(Alignment.CenterEnd)
-                .windowInsetsPadding(safe.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
-                .padding(10.dp)
-                .width(SidePanel)
-                .fillMaxHeight()
-        } else {
-            Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(safe.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .padding(10.dp)
-                .fillMaxWidth()
-                .height(BottomPanel)
-        }
-        Column(
-            panel.glass(backdrop, 34.dp).padding(12.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RoundButton(
-                    if (state.playing) OptiqIcons.Pause else OptiqIcons.Play,
-                    if (state.playing) "Pause" else "Play",
-                    model::togglePlay,
+        ToolPanel(landscape, BottomPanel, OptiqColors.Surface) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RoundButton(
+                        if (state.playing) OptiqIcons.Pause else OptiqIcons.Play,
+                        if (state.playing) "Pause" else "Play",
+                        model::togglePlay,
+                    )
+                    Text(
+                        clock(state.positionMs),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "Clip ${clock(state.trimEndMs - state.trimStartMs)} of ${clock(state.durationMs)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = OptiqColors.Muted,
+                    )
+                }
+                // The accent marks what is cut off: before the start, and after the end.
+                val length = state.durationMs.coerceAtLeast(1).toFloat()
+                LabeledSlider(
+                    label = "Start",
+                    value = state.trimStartMs.toFloat(),
+                    valueText = clock(state.trimStartMs),
+                    range = 0f..length,
+                    origin = 0f,
+                    onChange = { model.setTrimStart(it.toLong()) },
                 )
-                Text(
-                    "${clock(state.positionMs)} / ${clock(state.durationMs)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                LabeledSlider(
+                    label = "End",
+                    value = state.trimEndMs.toFloat(),
+                    valueText = clock(state.trimEndMs),
+                    range = 0f..length,
+                    origin = length,
+                    onChange = { model.setTrimEnd(it.toLong()) },
                 )
             }
-            val length = state.durationMs.coerceAtLeast(1).toFloat()
-            LabeledSlider(
-                label = "Start",
-                value = state.trimStartMs.toFloat(),
-                valueText = clock(state.trimStartMs),
-                range = 0f..length,
-                origin = 0f,
-                backdrop = backdrop,
-                onChange = { model.setTrimStart(it.toLong()) },
-            )
-            LabeledSlider(
-                label = "End",
-                value = state.trimEndMs.toFloat(),
-                valueText = clock(state.trimEndMs),
-                range = 0f..length,
-                origin = 0f,
-                backdrop = backdrop,
-                onChange = { model.setTrimEnd(it.toLong()) },
-            )
-            Text(
-                "Clip length ${clock(state.trimEndMs - state.trimStartMs)}",
-                Modifier.padding(horizontal = 8.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White,
-            )
         }
 
         state.message?.let { message ->

@@ -35,7 +35,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -74,6 +73,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.selected
+import io.github.linuxkernel44.optiq.ui.ToolButton
+import io.github.linuxkernel44.optiq.ui.liquid.LiquidToggle
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -97,37 +111,64 @@ fun BoxScope.CameraControls(
     onShutter: () -> Unit,
     onOpenEditor: () -> Unit,
     onOpenLibrary: () -> Unit,
+    advisor: @Composable () -> Unit,
+    voice: @Composable () -> Unit,
 ) {
     val recording = state.recordingSince != null
     // In landscape the hidden status bar's room is needed: phones are short that way round.
     val base = WindowInsets.displayCutout.union(WindowInsets.navigationBarsIgnoringVisibility)
     val safe = if (landscape) base else base.union(WindowInsets.statusBarsIgnoringVisibility)
     val turn = Modifier.rotate(iconRotation)
+    var menu by remember { mutableStateOf(false) }
+    var choosingQuality by remember { mutableStateOf(false) }
 
-    val tools: @Composable () -> Unit = {
+    val flash: @Composable () -> Unit = {
         if (state.flashAvailable) {
             val icon = when (state.flash) {
                 FlashMode.OFF -> OptiqIcons.FlashOff
                 FlashMode.AUTO -> OptiqIcons.FlashAuto
                 FlashMode.ON -> OptiqIcons.FlashOn
             }
-            RoundButton(icon, state.flash.label, engine::cycleFlash, selected = state.flash != FlashMode.OFF, color = OptiqColors.Accent, ink = OptiqColors.OnAccent, rotation = turn)
+            ToolButton(icon, state.flash.label, engine::cycleFlash, selected = state.flash != FlashMode.OFF, rotation = turn)
+        } else {
+            Spacer(Modifier.size(44.dp))
         }
+    }
+    val timer: @Composable () -> Unit = {
         Box(contentAlignment = Alignment.BottomEnd) {
-            RoundButton(OptiqIcons.Timer, if (timerSeconds == 0) "Self-timer off" else "Self-timer $timerSeconds seconds", onCycleTimer, selected = timerSeconds > 0, rotation = turn)
+            ToolButton(OptiqIcons.Timer, if (timerSeconds == 0) "Self-timer off" else "Self-timer $timerSeconds seconds", onCycleTimer, selected = timerSeconds > 0, rotation = turn)
             if (timerSeconds > 0) {
-                Text(
-                    "$timerSeconds",
-                    turn.clip(CircleShape).background(OptiqColors.Black).padding(horizontal = 5.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color.White,
-                )
+                Text("$timerSeconds", turn, style = MaterialTheme.typography.labelSmall, color = OptiqColors.Accent)
             }
         }
-        RoundButton(OptiqIcons.Grid, "Thirds grid", onToggleGrid, selected = showGrid, rotation = turn)
-        RoundButton(OptiqIcons.Level, "Level", onToggleLevel, selected = showLevel, rotation = turn)
-        RoundButton(OptiqIcons.Sliders, "Pro controls", onTogglePro, selected = pro, rotation = turn)
-        RoundButton(OptiqIcons.Info, "Device report", onReport, enabled = !recording, rotation = turn)
+    }
+    // What gets written: the video mode, or the photo format where the camera can do RAW.
+    val hasOutputChoice = state.mode == CaptureMode.VIDEO || state.rawAvailable
+    val output: @Composable () -> Unit = {
+        if (hasOutputChoice) {
+            val video = state.mode == CaptureMode.VIDEO
+            val label = if (video) state.videoQuality?.label ?: "Video" else if (state.raw) "RAW + JPEG" else "JPEG"
+            val on = if (video) choosingQuality else state.raw
+            Box(
+                Modifier
+                    .height(34.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.1f))
+                    .clickable(role = Role.Button, onClickLabel = if (video) "Choose the video quality" else "Switch RAW on or off") {
+                        if (video) choosingQuality = !choosingQuality else engine.setRaw(!state.raw)
+                    }
+                    .padding(horizontal = 14.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) OptiqColors.Accent else Color.White)
+            }
+        }
+    }
+    val proButton: @Composable () -> Unit = {
+        ToolButton(OptiqIcons.Sliders, "Pro controls", onTogglePro, selected = pro, rotation = turn)
+    }
+    val more: @Composable () -> Unit = {
+        ToolButton(OptiqIcons.More, "More options", { menu = !menu }, selected = menu, rotation = turn)
     }
 
     val lenses = state.lenses.filter { it.front == (state.lens?.front == true) }
@@ -135,41 +176,22 @@ fun BoxScope.CameraControls(
         if (lenses.size > 1) {
             lenses.forEach { lens ->
                 val selected = lens.cameraId == state.lens?.cameraId && abs(state.zoom - lens.zoom) < 0.05f
-                LensButton(
-                    lens.label,
-                    selected = selected,
-                    enabled = !recording || lens.cameraId == state.lens?.cameraId,
-                    color = Color.White,
-                    turn = turn,
-                ) { engine.selectLens(lens) }
+                LensButton(lens.label, selected, enabled = !recording || lens.cameraId == state.lens?.cameraId, turn = turn) {
+                    engine.selectLens(lens)
+                }
             }
         }
         // Zoom reached by pinching that matches none of the buttons.
         if (lenses.none { it.cameraId == state.lens?.cameraId && abs(state.zoom - it.zoom) < 0.05f }) {
-            LensButton(Geometry.zoomLabel(state.zoom), selected = true, enabled = true, color = OptiqColors.Accent, turn = turn) {
+            LensButton(Geometry.zoomLabel(state.zoom), selected = true, enabled = true, turn = turn) {
                 state.lens?.let(engine::selectLens)
             }
         }
     }
-
-    val qualityButtons: @Composable () -> Unit = {
-        state.videoQualities.forEach { quality ->
-            Pill(quality.label, { engine.setVideoQuality(quality) }, selected = quality == state.videoQuality, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
-        }
-    }
-
-    val formatButtons: @Composable () -> Unit = {
-        Pill("JPEG", { engine.setRaw(false) }, selected = !state.raw, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
-        Pill("RAW + JPEG", { engine.setRaw(true) }, selected = state.raw, color = OptiqColors.Accent, ink = OptiqColors.OnAccent)
-    }
-    // What gets written: the video mode, or the photo format where the camera can do RAW.
-    val hasOutputChoice = state.mode == CaptureMode.VIDEO || state.rawAvailable
-    val outputButtons: @Composable () -> Unit = {
-        if (state.mode == CaptureMode.VIDEO) qualityButtons() else formatButtons()
-    }
+    val lensStrip = Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)).padding(2.dp)
 
     val flip: @Composable () -> Unit = {
-        RoundButton(OptiqIcons.Flip, "Switch camera", engine::flip, size = 56.dp, enabled = !recording && state.lenses.any { it.front }, rotation = turn)
+        RoundButton(OptiqIcons.Flip, "Switch camera", engine::flip, size = 52.dp, enabled = !recording && state.lenses.any { it.front }, rotation = turn)
     }
     val shutterButton: @Composable () -> Unit = {
         ShutterButton(state, onShutter)
@@ -178,38 +200,61 @@ fun BoxScope.CameraControls(
         LastShot(state.lastShot, onOpenEditor, onOpenLibrary, turn, enabled = !recording)
     }
 
-    // Status line: what will be captured, or the running recording time.
+    val qualities: @Composable () -> Unit = {
+        if (choosingQuality && state.mode == CaptureMode.VIDEO && !recording) {
+            Row(
+                Modifier
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.7f))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                state.videoQualities.forEach { quality ->
+                    Pill(
+                        quality.label,
+                        {
+                            engine.setVideoQuality(quality)
+                            choosingQuality = false
+                        },
+                        selected = quality == state.videoQuality,
+                        color = OptiqColors.Accent,
+                        ink = OptiqColors.OnAccent,
+                    )
+                }
+            }
+        }
+    }
+
+    // The bar along the top: the tools in portrait, only what gets written in landscape.
     Column(
         Modifier
             .align(Alignment.TopCenter)
             .windowInsetsPadding(safe)
-            .padding(top = 8.dp),
+            .padding(start = if (landscape) LeftRail else 8.dp, end = if (landscape) RightRail else 8.dp, top = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (!landscape && !recording) {
-            Row(
-                Modifier.glass(backdrop, 30.dp).padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) { tools() }
+        Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+            if (recording) {
+                RecordingClock(state.recordingSince ?: 0L)
+            } else if (landscape) {
+                output()
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    flash()
+                    timer()
+                    output()
+                    proButton()
+                    more()
+                }
+            }
         }
-        if (recording) {
-            RecordingClock(state.recordingSince ?: 0L, backdrop)
-        }
-        if (landscape && !recording && hasOutputChoice) {
-            Row(
-                Modifier
-                    .padding(start = LeftRail, end = RightRail)
-                    .glass(backdrop, 30.dp)
-                    .padding(6.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) { outputButtons() }
-        }
+        qualities()
         state.message?.let { message ->
             Text(
                 message,
-                Modifier.widthIn(max = 360.dp).glass(backdrop, 20.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+                Modifier.widthIn(max = 360.dp).glass(backdrop, 20.dp, OptiqColors.Black.copy(alpha = 0.6f)).padding(horizontal = 16.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
             )
@@ -219,14 +264,15 @@ fun BoxScope.CameraControls(
     if (landscape) {
         if (pro) {
             ProPanel(
-                state, engine, assist, onAssist, backdrop,
+                state, engine, assist, onAssist,
                 Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(safe)
                     .padding(start = LeftRail, end = RightRail, bottom = 8.dp)
                     .widthIn(max = 520.dp)
-                    .glass(backdrop, 30.dp, OptiqColors.Black.copy(alpha = 0.55f))
-                    .padding(8.dp),
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(OptiqColors.Surface.copy(alpha = 0.94f))
+                    .padding(10.dp),
             )
         }
         if (!recording) {
@@ -234,76 +280,96 @@ fun BoxScope.CameraControls(
                 Modifier
                     .align(Alignment.CenterStart)
                     .windowInsetsPadding(safe)
-                    .padding(start = 10.dp)
-                    .glass(backdrop, 30.dp)
-                    .verticalScroll(rememberScrollState())
-                    .padding(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .fillMaxHeight()
+                    .width(LeftRail)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
                 horizontalAlignment = Alignment.CenterHorizontally,
-            ) { tools() }
+            ) {
+                flash()
+                timer()
+                proButton()
+                more()
+            }
         }
         Row(
             Modifier
                 .align(Alignment.CenterEnd)
                 .windowInsetsPadding(safe)
-                .padding(end = 10.dp)
-                .glass(backdrop, 34.dp)
-                .padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .fillMaxHeight()
+                .width(RightRail)
+                .padding(vertical = 10.dp),
         ) {
+            // The lenses, between the two AI tools.
             Column(
-                Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) { lensButtons() }
-            Column(
-                Modifier.width(86.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                Modifier.fillMaxHeight().width(60.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Hidden while recording but still taking their room, so the shutter stays under the thumb.
-                CaptureMode.entries.forEach { mode ->
-                    Pill(
-                        mode.title,
-                        { engine.setMode(mode) },
-                        Modifier
-                            .fillMaxWidth()
-                            .then(if (recording) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier),
-                        selected = state.mode == mode,
-                        color = Color.White,
-                        ink = OptiqColors.Black,
-                        enabled = !recording,
-                    )
+                advisor()
+                Column(lensStrip, horizontalAlignment = Alignment.CenterHorizontally) { lensButtons() }
+                voice()
+            }
+            // The shutter stays at mid height, under the thumb, whether or not a recording hides the rest.
+            Box(Modifier.fillMaxHeight().weight(1f), contentAlignment = Alignment.Center) {
+                if (!recording) {
+                    Column(Modifier.align(Alignment.TopCenter), horizontalAlignment = Alignment.CenterHorizontally) {
+                        CaptureMode.entries.forEach { ModeLabel(it, state.mode == it, turn) { engine.setMode(it) } }
+                    }
                 }
-                flip()
                 shutterButton()
-                thumbnail()
+                Row(
+                    Modifier.align(Alignment.BottomCenter),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    thumbnail()
+                    flip()
+                }
             }
         }
     } else {
+        // Keeps the controls legible where a tall video preview reaches under them.
+        Box(
+            Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(230.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))),
+        )
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(safe)
-                .padding(horizontal = 10.dp, vertical = 10.dp)
-                .fillMaxWidth()
-                .glass(backdrop, 36.dp)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(bottom = 6.dp)
+                .fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (pro) ProPanel(state, engine, assist, onAssist, backdrop, Modifier.fillMaxWidth())
-            if (hasOutputChoice && !recording) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) { outputButtons() }
+            if (pro) {
+                ProPanel(
+                    state, engine, assist, onAssist,
+                    Modifier
+                        .padding(horizontal = 8.dp)
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(OptiqColors.Surface.copy(alpha = 0.94f))
+                        .padding(10.dp),
+                )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { lensButtons() }
-            if (!recording) ModeTabs(state.mode, engine::setMode, backdrop)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                advisor()
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    Row(lensStrip.horizontalScroll(rememberScrollState())) { lensButtons() }
+                }
+                voice()
+            }
+            // Hidden while recording but still taking their room, so nothing below moves.
+            Box(if (recording) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier) {
+                ModeTabs(state.mode, { if (!recording) engine.setMode(it) }, backdrop)
+            }
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                Modifier.fillMaxWidth().padding(horizontal = 30.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -313,22 +379,92 @@ fun BoxScope.CameraControls(
             }
         }
     }
+
+    if (menu && !recording) {
+        Box(Modifier.fillMaxSize().clickable(interactionSource = null, indication = null) { menu = false })
+        Column(
+            Modifier
+                .align(if (landscape) Alignment.CenterStart else Alignment.TopEnd)
+                .windowInsetsPadding(safe)
+                .padding(start = if (landscape) LeftRail else 12.dp, end = 12.dp, top = if (landscape) 0.dp else 60.dp)
+                .width(240.dp)
+                .glass(backdrop, 24.dp, OptiqColors.Black.copy(alpha = 0.82f))
+                .padding(vertical = 8.dp),
+        ) {
+            SwitchRow("Thirds grid", showGrid, onToggleGrid, backdrop)
+            SwitchRow("Level", showLevel, onToggleLevel, backdrop)
+            MenuEntry("Device report") {
+                menu = false
+                onReport()
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, on: Boolean, onToggle: () -> Unit, backdrop: Backdrop) {
+    val current by rememberUpdatedState(on)
+    val latestToggle by rememberUpdatedState(onToggle)
+    val selected = remember { { current } }
+    Row(
+        Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Color.White)
+        LiquidToggle(
+            selected = selected,
+            onSelect = { if (it != current) latestToggle() },
+            backdrop = backdrop,
+            modifier = Modifier.semantics { contentDescription = label },
+        )
+    }
+}
+
+@Composable
+private fun MenuEntry(label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(52.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Color.White)
+        Icon(OptiqIcons.Chevron, contentDescription = null, Modifier.size(16.dp), tint = OptiqColors.Muted)
+    }
 }
 
 /** Round, so that its label can turn with the phone without being clipped. */
 @Composable
-private fun LensButton(label: String, selected: Boolean, enabled: Boolean, color: Color, turn: Modifier, onClick: () -> Unit) {
+private fun LensButton(label: String, selected: Boolean, enabled: Boolean, turn: Modifier, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(48.dp)
-            .alpha(if (enabled) 1f else 0.45f)
+            .size(44.dp)
+            .alpha(if (enabled) 1f else 0.4f)
             .clip(CircleShape)
-            .background(if (selected) color else Color.White.copy(alpha = 0.16f))
+            .background(if (selected) OptiqColors.Raised else Color.Transparent)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "Zoom $label" },
+            .semantics {
+                contentDescription = "Zoom $label"
+                this.selected = selected
+            },
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, turn, style = MaterialTheme.typography.labelLarge, color = if (selected) OptiqColors.Black else Color.White)
+        Text(label, turn, style = MaterialTheme.typography.labelLarge, color = if (selected) OptiqColors.Accent else Color.White)
+    }
+}
+
+/** A capture mode in the landscape rail, marked like the tabs elsewhere. */
+@Composable
+private fun ModeLabel(mode: CaptureMode, chosen: Boolean, turn: Modifier, onClick: () -> Unit) {
+    Column(
+        Modifier
+            .clip(CircleShape)
+            .selectable(selected = chosen, role = Role.Tab, onClick = onClick)
+            .size(width = 72.dp, height = 36.dp)
+            .then(turn),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+    ) {
+        Text(mode.title, style = MaterialTheme.typography.labelLarge, color = if (chosen) OptiqColors.Accent else Color.White.copy(alpha = 0.62f))
+        Box(Modifier.size(4.dp).clip(CircleShape).background(if (chosen) OptiqColors.Accent else Color.Transparent))
     }
 }
 
@@ -344,7 +480,7 @@ private fun ModeTabs(mode: CaptureMode, onMode: (CaptureMode) -> Unit, backdrop:
         onTabSelected = { onMode(CaptureMode.entries[it]) },
         backdrop = backdrop,
         tabsCount = CaptureMode.entries.size,
-        modifier = Modifier.width(230.dp),
+        modifier = Modifier.width(200.dp),
     ) {
         CaptureMode.entries.forEach { entry ->
             LiquidBottomTab({ onMode(entry) }) {
@@ -362,21 +498,27 @@ private fun ShutterButton(state: CameraState, onClick: () -> Unit) {
         state.mode == CaptureMode.VIDEO -> "Start recording"
         else -> "Take photo"
     }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val press by animateFloatAsState(if (pressed || state.capturing) 0.86f else 1f, label = "shutter")
+    val haptics = LocalHapticFeedback.current
     Box(
         Modifier
-            .size(78.dp)
+            .size(76.dp)
             .clip(CircleShape)
-            .border(4.dp, Color.White, CircleShape)
-            .clickable(enabled = state.ready && !state.capturing, role = Role.Button, onClick = onClick)
+            .border(3.dp, Color.White, CircleShape)
+            .clickable(interactionSource = interaction, indication = null, enabled = state.ready && !state.capturing, role = Role.Button) {
+                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                onClick()
+            }
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
+        val disc = Modifier.scale(press)
         when {
-            recording -> Box(Modifier.size(30.dp).clip(RoundedCornerShape(7.dp)).background(OptiqColors.Record))
-            state.mode == CaptureMode.VIDEO -> Box(Modifier.size(62.dp).clip(CircleShape).background(OptiqColors.Record))
-            else -> Box(
-                Modifier.size(62.dp).clip(CircleShape).background(if (state.capturing) Color.Gray else Color.White),
-            )
+            recording -> Box(disc.size(30.dp).clip(RoundedCornerShape(7.dp)).background(OptiqColors.Record))
+            state.mode == CaptureMode.VIDEO -> Box(disc.size(62.dp).clip(CircleShape).background(OptiqColors.Record))
+            else -> Box(disc.size(62.dp).clip(CircleShape).background(Color.White))
         }
     }
 }
@@ -394,10 +536,10 @@ private fun LastShot(shot: Shot?, onClick: () -> Unit, onLongClick: () -> Unit, 
     }
     Box(
         Modifier
-            .size(56.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.White.copy(alpha = 0.16f))
-            .border(2.dp, Color.White, RoundedCornerShape(18.dp))
+            .size(52.dp)
+            .clip(CircleShape)
+            .background(OptiqColors.Raised)
+            .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
             .combinedClickable(
                 enabled = enabled,
                 role = Role.Button,
@@ -418,7 +560,7 @@ private fun LastShot(shot: Shot?, onClick: () -> Unit, onLongClick: () -> Unit, 
 }
 
 @Composable
-private fun RecordingClock(since: Long, backdrop: Backdrop) {
+private fun RecordingClock(since: Long) {
     val seconds by produceState(0L, since) {
         while (true) {
             value = (SystemClock.elapsedRealtime() - since) / 1000
@@ -428,7 +570,7 @@ private fun RecordingClock(since: Long, backdrop: Backdrop) {
     val text = String.format(Locale.US, "REC %02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     Text(
         text,
-        Modifier.glass(backdrop, 24.dp, OptiqColors.Record.copy(alpha = 0.75f)).padding(horizontal = 18.dp, vertical = 10.dp),
+        Modifier.clip(CircleShape).background(OptiqColors.Record).padding(horizontal = 16.dp, vertical = 8.dp),
         style = MaterialTheme.typography.titleMedium,
         color = Color.White,
     )

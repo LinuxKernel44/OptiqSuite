@@ -2,7 +2,7 @@
 package io.github.linuxkernel44.optiq.ui.liquid
 
 import io.github.linuxkernel44.optiq.ui.OptiqColors
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -24,25 +24,24 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
-import androidx.compose.ui.util.fastRoundToInt
-import androidx.compose.ui.util.lerp
-import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberBackdrop
+import com.kyant.backdrop.backdrops.rememberCanvasBackdrop
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.InnerShadow
@@ -50,23 +49,32 @@ import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.flow.collectLatest
 
+private const val TICKS = 40
+private const val MAJOR_EVERY = 5
+
+/**
+ * A graduated scale, like the ring of a lens: the accent marks run from [origin] to the value, and
+ * the needle swells into a glass loupe while it is held. [surface] is the color behind the slider,
+ * which the loupe needs in order to show what it magnifies.
+ */
 @Composable
 fun LiquidSlider(
     value: () -> Float,
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
     visibilityThreshold: Float,
-    backdrop: Backdrop,
     modifier: Modifier = Modifier,
+    surface: Color = OptiqColors.Surface,
     origin: Float = valueRange.start,
     label: String = "",
     onValueChangeFinished: () -> Unit = {}
 ) {
-    val accentColor = OptiqColors.Accent
-    val trackColor = Color.White.copy(alpha = 0.24f)
-    val originFraction = ((origin - valueRange.start) / (valueRange.endInclusive - valueRange.start)).fastCoerceIn(0f, 1f)
+    val span = valueRange.endInclusive - valueRange.start
+    val originFraction = ((origin - valueRange.start) / span).fastCoerceIn(0f, 1f)
 
     val trackBackdrop = rememberLayerBackdrop()
+    val surfaceBackdrop = rememberCanvasBackdrop { drawRect(surface) }
+    val haptics = LocalHapticFeedback.current
 
     BoxWithConstraints(
         modifier
@@ -108,11 +116,11 @@ fun LiquidSlider(
                     if (!didDrag) {
                         didDrag = dragAmount.x != 0f
                     }
-                    val delta = (valueRange.endInclusive - valueRange.start) * (dragAmount.x / trackWidth)
-                    onValueChange(
-                        if (isLtr) (targetValue + delta).coerceIn(valueRange)
-                        else (targetValue - delta).coerceIn(valueRange)
-                    )
+                    val delta = span * (dragAmount.x / trackWidth)
+                    val next = if (isLtr) (targetValue + delta).coerceIn(valueRange) else (targetValue - delta).coerceIn(valueRange)
+                    // A click under the finger on passing the neutral value.
+                    if ((targetValue - origin) * (next - origin) < 0f) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onValueChange(next)
                 }
             )
         }
@@ -125,87 +133,69 @@ fun LiquidSlider(
                 }
         }
 
-        Box(Modifier.layerBackdrop(trackBackdrop)) {
-            Box(
-                Modifier
-                    .clip(Capsule())
-                    .background(trackColor)
-                    .pointerInput(animationScope, dampedDragAnimation) {
-                        detectTapGestures { position ->
-                            val delta = (valueRange.endInclusive - valueRange.start) * (position.x / trackWidth)
-                            val targetValue =
-                                (if (isLtr) valueRange.start + delta
-                                else valueRange.endInclusive - delta)
-                                    .coerceIn(valueRange)
-                            dampedDragAnimation.animateToValue(targetValue)
-                            onValueChange(targetValue)
-                            onValueChangeFinished()
-                        }
+        Canvas(
+            Modifier
+                .layerBackdrop(trackBackdrop)
+                .fillMaxWidth()
+                .height(32.dp)
+                .pointerInput(animationScope, dampedDragAnimation) {
+                    detectTapGestures { position ->
+                        val delta = span * (position.x / trackWidth)
+                        val targetValue =
+                            (if (isLtr) valueRange.start + delta
+                            else valueRange.endInclusive - delta)
+                                .coerceIn(valueRange)
+                        dampedDragAnimation.animateToValue(targetValue)
+                        onValueChange(targetValue)
+                        onValueChangeFinished()
                     }
-                    .height(6f.dp)
-                    .fillMaxWidth()
-            )
-
-            Box(
-                Modifier
-                    .layout { measurable, constraints ->
-                        val full = constraints.maxWidth
-                        val from = minOf(originFraction, dampedDragAnimation.progress)
-                        val to = maxOf(originFraction, dampedDragAnimation.progress)
-                        val width = (full * (to - from)).fastRoundToInt()
-                        val placeable = measurable.measure(constraints.copy(minWidth = width, maxWidth = width))
-                        layout(full, placeable.height) {
-                            placeable.placeRelative((full * from).fastRoundToInt(), 0)
-                        }
-                    }
-                    .clip(Capsule())
-                    .background(accentColor)
-                    .height(6f.dp)
-            )
+                }
+        ) {
+            val inset = 1.dp.toPx()
+            val progress = dampedDragAnimation.progress
+            val from = minOf(originFraction, progress)
+            val to = maxOf(originFraction, progress)
+            val originIndex = originFraction * TICKS
+            for (i in 0..TICKS) {
+                val fraction = i / TICKS.toFloat()
+                val x = inset + (size.width - 2 * inset) * (if (isLtr) fraction else 1f - fraction)
+                val atOrigin = kotlin.math.abs(i - originIndex) < 0.5f
+                val major = i % MAJOR_EVERY == 0
+                val height = if (atOrigin) 18.dp.toPx() else if (major) 13.dp.toPx() else 7.dp.toPx()
+                val color = when {
+                    fraction in from..to && to - from > 0.001f -> OptiqColors.Accent
+                    atOrigin -> Color.White
+                    major -> Color.White.copy(alpha = 0.45f)
+                    else -> Color.White.copy(alpha = 0.22f)
+                }
+                drawLine(color, Offset(x, center.y - height / 2), Offset(x, center.y + height / 2), 1.5.dp.toPx(), StrokeCap.Round)
+            }
         }
 
         Box(
             Modifier
                 .graphicsLayer {
-                    translationX =
-                        (-size.width / 2f + trackWidth * dampedDragAnimation.progress)
-                            .fastCoerceIn(-size.width / 4f, trackWidth - size.width * 3f / 4f) * if (isLtr) 1f else -1f
+                    val inset = 1.dp.toPx()
+                    val at = inset + (trackWidth - 2 * inset) * dampedDragAnimation.progress
+                    translationX = if (isLtr) at - size.width / 2f else size.width / 2f - at
                 }
                 .then(dampedDragAnimation.modifier)
                 .drawBackdrop(
-                    backdrop = rememberCombinedBackdrop(
-                        backdrop,
-                        rememberBackdrop(trackBackdrop) { drawBackdrop ->
-                            val progress = dampedDragAnimation.pressProgress
-                            val scaleX = lerp(2f / 3f, 1f, progress)
-                            val scaleY = lerp(0f, 1f, progress)
-                            scale(scaleX, scaleY) {
-                                drawBackdrop()
-                            }
-                        }
-                    ),
+                    backdrop = rememberCombinedBackdrop(surfaceBackdrop, trackBackdrop),
                     shape = { Capsule() },
                     effects = {
                         val progress = dampedDragAnimation.pressProgress
-                        blur(8f.dp.toPx() * (1f - progress))
                         lens(
                             10f.dp.toPx() * progress,
-                            14f.dp.toPx() * progress,
+                            16f.dp.toPx() * progress,
                             chromaticAberration = true
                         )
                     },
-                    highlight = {
-                        val progress = dampedDragAnimation.pressProgress
-                        Highlight.Ambient.copy(
-                            width = Highlight.Ambient.width / 1.5f,
-                            blurRadius = Highlight.Ambient.blurRadius / 1.5f,
-                            alpha = progress
-                        )
-                    },
+                    highlight = { Highlight.Ambient.copy(alpha = dampedDragAnimation.pressProgress) },
                     shadow = {
                         Shadow(
-                            radius = 4f.dp,
-                            color = Color.Black.copy(alpha = 0.05f)
+                            radius = 6f.dp,
+                            color = Color.Black.copy(alpha = 0.3f * dampedDragAnimation.pressProgress)
                         )
                     },
                     innerShadow = {
@@ -223,11 +213,19 @@ fun LiquidSlider(
                         scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
                     },
                     onDrawSurface = {
-                        val progress = dampedDragAnimation.pressProgress
-                        drawRect(Color.White.copy(alpha = 1f - progress))
+                        val moved = kotlin.math.abs(value() - origin) > span / 2000f
+                        val width = 3.dp.toPx()
+                        val height = 24.dp.toPx()
+                        drawRect(Color.White.copy(alpha = 0.08f * dampedDragAnimation.pressProgress))
+                        drawRoundRect(
+                            if (moved) OptiqColors.Accent else Color.White,
+                            Offset((size.width - width) / 2, (size.height - height) / 2),
+                            Size(width, height),
+                            CornerRadius(width / 2),
+                        )
                     }
                 )
-                .size(40f.dp, 24f.dp)
+                .size(34f.dp, 28f.dp)
         )
     }
 }

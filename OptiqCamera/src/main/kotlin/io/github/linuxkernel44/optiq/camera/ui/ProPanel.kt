@@ -20,7 +20,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.kyant.backdrop.Backdrop
 import io.github.linuxkernel44.optiq.camera.engine.CameraEngine
 import io.github.linuxkernel44.optiq.camera.engine.CameraState
 import io.github.linuxkernel44.optiq.camera.engine.Exposure
@@ -42,7 +41,6 @@ fun ProPanel(
     engine: CameraEngine,
     assist: AssistOptions,
     onAssist: (AssistOptions) -> Unit,
-    backdrop: Backdrop,
     modifier: Modifier = Modifier,
 ) {
     var dial by rememberSaveable { mutableStateOf(Dial.NONE) }
@@ -100,7 +98,6 @@ fun ProPanel(
                         range = 0f..(stops.size - 1).toFloat(),
                         text = if (manual.iso != null) "ISO ${manual.iso}" else "Auto, ISO ${state.metered.iso}",
                         label = "ISO",
-                        backdrop = backdrop,
                         onAuto = { engine.setManual { m, _ -> m.copy(iso = null, shutterNs = null) } },
                         auto = manual.iso == null,
                     ) { position ->
@@ -118,7 +115,6 @@ fun ProPanel(
                         range = 0f..(stops.size - 1).toFloat(),
                         text = manual.shutterNs?.let(Exposure::shutterLabel) ?: "Auto, ${Exposure.shutterLabel(state.metered.shutterNs)}",
                         label = "Shutter speed",
-                        backdrop = backdrop,
                         onAuto = { engine.setManual { m, _ -> m.copy(iso = null, shutterNs = null) } },
                         auto = manual.shutterNs == null,
                     ) { position ->
@@ -131,7 +127,6 @@ fun ProPanel(
                     range = KELVIN_FROM.toFloat()..KELVIN_TO.toFloat(),
                     text = manual.kelvin?.let { "$it K" } ?: "Auto",
                     label = "White balance",
-                    backdrop = backdrop,
                     onAuto = { engine.setManual { m, _ -> m.copy(kelvin = null) } },
                     auto = manual.kelvin == null,
                 ) { position ->
@@ -145,7 +140,6 @@ fun ProPanel(
                         range = 0f..limits.maxFocus,
                         text = (if (manual.focus == null) "Auto, " else "") + distance(current),
                         label = "Focus, infinity to closest",
-                        backdrop = backdrop,
                         onAuto = { engine.setManual { m, _ -> m.copy(focus = null) } },
                         auto = manual.focus == null,
                     ) { position -> engine.setManual { m, _ -> m.copy(focus = position) } }
@@ -155,10 +149,10 @@ fun ProPanel(
                     range = limits.ev.first.toFloat()..limits.ev.last.toFloat(),
                     text = if (manual.manualExposure) "Needs automatic exposure" else "${compensation(manual.ev, limits.evStep)} EV",
                     label = "Exposure compensation",
-                    backdrop = backdrop,
                     onAuto = { engine.setManual { m, _ -> m.copy(ev = 0) } },
                     auto = manual.ev == 0,
                     autoLabel = "Reset",
+                    origin = 0f,
                 ) { position -> engine.setManual { m, _ -> m.copy(ev = position.roundToInt()) } }
             }
         }
@@ -179,10 +173,11 @@ private fun DialRow(
     range: ClosedFloatingPointRange<Float>,
     text: String,
     label: String,
-    backdrop: Backdrop,
     onAuto: () -> Unit,
     auto: Boolean,
     autoLabel: String = "Auto",
+    /** Where the accent marks start from: the low end, or zero where values go both ways. */
+    origin: Float = range.start,
     onChange: (Float) -> Unit,
 ) {
     // A combined camera can report values beyond this lens's limits, such as macro focus.
@@ -202,7 +197,8 @@ private fun DialRow(
                     onValueChange = { latestChange(it) },
                     valueRange = range,
                     visibilityThreshold = (range.endInclusive - range.start) / 1000f,
-                    backdrop = backdrop,
+                    surface = OptiqColors.Surface,
+                    origin = origin,
                     label = label,
                 )
             }

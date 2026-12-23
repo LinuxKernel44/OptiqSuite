@@ -44,9 +44,13 @@ import io.github.linuxkernel44.optiq.editor.ai.gigabytes
 import io.github.linuxkernel44.optiq.ui.OptiqColors
 import io.github.linuxkernel44.optiq.ui.OptiqIcons
 import io.github.linuxkernel44.optiq.ui.Pill
-import io.github.linuxkernel44.optiq.ui.RoundButton
 import io.github.linuxkernel44.optiq.ui.glass
 import kotlinx.coroutines.delay
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import io.github.linuxkernel44.optiq.ui.ToolButton
 
 /** Where the on-device AI models are downloaded, imported, chosen and removed. */
 @Composable
@@ -75,13 +79,14 @@ fun ModelsScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                RoundButton(OptiqIcons.Back, "Back", onBack)
-                Text("AI models", style = MaterialTheme.typography.headlineMedium, color = Color.White)
+                ToolButton(OptiqIcons.Back, "Back", onBack)
+                Text("AI models", style = MaterialTheme.typography.titleLarge, color = Color.White)
             }
             Text(
                 "The AI runs on this phone: nothing you shoot or say is sent anywhere. ${gigabytes(state.freeBytes)} of storage free.",
+                Modifier.padding(horizontal = 4.dp),
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color.White,
+                color = OptiqColors.Muted,
             )
             // Side by side on a phone held sideways or a tablet.
             LazyVerticalStaggeredGrid(
@@ -92,9 +97,12 @@ fun ModelsScreen(onBack: () -> Unit) {
             ) {
                 items(state.packs, key = { it.pack.id }) { item ->
                     val tight = item.pack.id == ModelCatalog.MAX.id && state.memoryGigabytes < 12
-                    Column(Modifier.fillMaxWidth().glass(backdrop, 28.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("${item.pack.title} · ${gigabytes(item.pack.bytes)}", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                        Text("${item.pack.summary} License: ${item.pack.license}.", style = MaterialTheme.typography.bodyMedium, color = Color.White)
+                    Card {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(item.pack.title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                            Text(gigabytes(item.pack.bytes), style = MaterialTheme.typography.labelLarge, color = OptiqColors.Muted)
+                        }
+                        Text("${item.pack.summary} License: ${item.pack.license}.", style = MaterialTheme.typography.bodyMedium, color = OptiqColors.Muted)
                         if (tight && !item.installed) {
                             Text("This phone has ${state.memoryGigabytes} GB: this model may not fit in memory.", style = MaterialTheme.typography.bodyMedium, color = OptiqColors.Accent)
                         }
@@ -131,12 +139,12 @@ fun ModelsScreen(onBack: () -> Unit) {
                     }
                 }
                 item {
-                    Column(Modifier.fillMaxWidth().glass(backdrop, 28.dp).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card {
                         Text("Your own files", style = MaterialTheme.typography.titleLarge, color = Color.White)
                         Text(
                             "Import the files above if you already have them, or another vision model as two GGUF files: the model and its mmproj file.",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White,
+                            color = OptiqColors.Muted,
                         )
                         val importing = state.importing
                         if (importing != null) {
@@ -173,3 +181,10 @@ fun ModelsScreen(onBack: () -> Unit) {
         state.message?.let { Toast(it, backdrop) }
     }
 }
+
+@Composable
+private fun Card(content: @Composable ColumnScope.() -> Unit) = Column(
+    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(OptiqColors.Surface).padding(16.dp),
+    verticalArrangement = Arrangement.spacedBy(8.dp),
+    content = content,
+)

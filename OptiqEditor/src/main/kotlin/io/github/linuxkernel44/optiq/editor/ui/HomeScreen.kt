@@ -3,7 +3,6 @@ package io.github.linuxkernel44.optiq.editor.ui
 import io.github.linuxkernel44.optiq.ui.OptiqColors
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.height
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -61,6 +59,9 @@ import io.github.linuxkernel44.optiq.common.SuiteLink
 import io.github.linuxkernel44.optiq.ui.OptiqIcons
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.widthIn
+import io.github.linuxkernel44.optiq.ui.Pill
+import io.github.linuxkernel44.optiq.ui.ToolButton
 
 private data class Export(val uri: Uri, val video: Boolean, val added: Long)
 
@@ -84,65 +85,73 @@ fun HomeScreen(onOpen: (Document) -> Unit, onLibrary: () -> Unit, onModels: () -
         value = withContext(Dispatchers.IO) { ownExports(context) }
     }
 
+    val header: @Composable () -> Unit = {
+        Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("OptiqEditor", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            ToolButton(OptiqIcons.Sparkle, "AI models", onModels)
+            ToolButton(OptiqIcons.Camera, "Open OptiqCamera", {
+                if (!SuiteLink.openCamera(context)) Toast.makeText(context, "OptiqCamera is not installed", Toast.LENGTH_LONG).show()
+            })
+        }
+    }
+    val actions: @Composable () -> Unit = {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OpenTile("Photo", "Open a photo", OptiqIcons.Photo, Color.White, OptiqColors.Black, Modifier.weight(1f)) {
+                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+            OpenTile("Video", "Open a video", OptiqIcons.Video, OptiqColors.Raised, Color.White, Modifier.weight(1f)) {
+                videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+            }
+            // Many RAW formats are not listed as photos by the system, hence the file picker.
+            OpenTile("RAW", "Open a RAW file", OptiqIcons.Sliders, OptiqColors.Raised, Color.White, Modifier.weight(1f)) {
+                rawPicker.launch(arrayOf("*/*"))
+            }
+        }
+    }
+    val recent: @Composable (Modifier) -> Unit = { modifier ->
+        Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Your exports", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, color = Color.White)
+                Pill("Library", onLibrary, icon = OptiqIcons.Grid)
+            }
+            if (exports.isEmpty()) {
+                Text(
+                    "Photos and videos you export appear here. Your originals are never changed.",
+                    Modifier.padding(start = 4.dp).widthIn(max = 320.dp),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = OptiqColors.Muted,
+                )
+            } else {
+                // A contact sheet: the pictures close together, with nothing around them.
+                LazyVerticalGrid(
+                    GridCells.Adaptive(112.dp),
+                    Modifier.clip(RoundedCornerShape(12.dp)),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    items(exports, key = { it.uri.toString() }) { item ->
+                        Thumbnail(item) { onOpen(Document(item.uri.toString(), item.video)) }
+                    }
+                }
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         Background(neutral = false)
-
-        val actions: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-                    Text("OptiqEditor", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-                    Text("Your originals are never changed.", style = MaterialTheme.typography.bodyMedium, color = OptiqColors.Muted)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OpenTile("Open photo", OptiqIcons.Photo, Color.White, OptiqColors.Black, Modifier.weight(1f)) {
-                        photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                    }
-                    OpenTile("Open video", OptiqIcons.Video, OptiqColors.Surface, Color.White, Modifier.weight(1f)) {
-                        videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-                    }
-                }
-                Column(Modifier.clip(RoundedCornerShape(20.dp)).background(OptiqColors.Surface)) {
-                    // Many RAW formats are not listed as photos by the system, hence the file picker.
-                    MenuRow("Open a RAW file", OptiqIcons.Sliders) { rawPicker.launch(arrayOf("*/*")) }
-                    Divider()
-                    MenuRow("Library", OptiqIcons.Grid, onLibrary)
-                    Divider()
-                    MenuRow("AI models", OptiqIcons.Sparkle, onModels)
-                    Divider()
-                    MenuRow("OptiqCamera", OptiqIcons.Camera) {
-                        if (!SuiteLink.openCamera(context)) Toast.makeText(context, "OptiqCamera is not installed", Toast.LENGTH_LONG).show()
-                    }
-                }
-            }
-        }
-        val recent: @Composable (Modifier) -> Unit = { modifier ->
-            Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Your exports", style = MaterialTheme.typography.titleLarge, color = Color.White)
-                if (exports.isEmpty()) {
-                    Text("Exported photos and videos appear here.", style = MaterialTheme.typography.bodyLarge, color = OptiqColors.Muted)
-                } else {
-                    LazyVerticalGrid(
-                        GridCells.Adaptive(104.dp),
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                    ) {
-                        items(exports, key = { it.uri.toString() }) { item ->
-                            Thumbnail(item) { onOpen(Document(item.uri.toString(), item.video)) }
-                        }
-                    }
-                }
-            }
-        }
-
         val frame = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp)
         if (isLandscape()) {
-            Row(frame, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                actions(Modifier.width(320.dp).verticalScroll(rememberScrollState()))
-                recent(Modifier.weight(1f).padding(top = 8.dp))
+            Row(frame, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(Modifier.width(300.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    header()
+                    actions()
+                }
+                recent(Modifier.weight(1f))
             }
         } else {
             Column(frame, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                actions(Modifier.fillMaxWidth())
+                header()
+                actions()
                 recent(Modifier.weight(1f))
             }
         }
@@ -159,8 +168,7 @@ private fun Thumbnail(item: Export, onClick: () -> Unit) {
     }
     Box(
         Modifier
-            .aspectRatio(3f / 4f)
-            .clip(RoundedCornerShape(6.dp))
+            .aspectRatio(1f)
             .background(OptiqColors.Surface)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = if (item.video) "Exported video" else "Exported photo" },
@@ -172,31 +180,20 @@ private fun Thumbnail(item: Export, onClick: () -> Unit) {
 }
 
 @Composable
-private fun OpenTile(label: String, icon: ImageVector, color: Color, ink: Color, modifier: Modifier, onClick: () -> Unit) {
+private fun OpenTile(label: String, description: String, icon: ImageVector, color: Color, ink: Color, modifier: Modifier, onClick: () -> Unit) {
     Column(
-        modifier.clip(RoundedCornerShape(20.dp)).background(color).clickable(role = Role.Button, onClick = onClick).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(28.dp),
+        modifier
+            .clip(RoundedCornerShape(18.dp))
+            .background(color)
+            .clickable(role = Role.Button, onClickLabel = description, onClick = onClick)
+            .padding(vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Icon(icon, contentDescription = null, Modifier.size(26.dp), tint = ink)
-        Text(label, style = MaterialTheme.typography.titleMedium, color = ink)
+        Text(label, style = MaterialTheme.typography.labelLarge, color = ink)
     }
 }
-
-@Composable
-private fun MenuRow(label: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 15.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, Modifier.size(20.dp), tint = Color.White)
-        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = Color.White)
-        Icon(OptiqIcons.Chevron, contentDescription = null, Modifier.size(16.dp), tint = OptiqColors.Muted)
-    }
-}
-
-@Composable
-private fun Divider() = Box(Modifier.padding(start = 50.dp).fillMaxWidth().height(1.dp).background(OptiqColors.Hairline))
 
 /** Files this app wrote itself, which needs no media permission. */
 private fun ownExports(context: Context): List<Export> {

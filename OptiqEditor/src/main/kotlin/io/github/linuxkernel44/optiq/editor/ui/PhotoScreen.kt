@@ -4,35 +4,21 @@ import android.content.Context
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,18 +31,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import io.github.linuxkernel44.optiq.editor.photo.Adjustments
@@ -66,18 +56,17 @@ import io.github.linuxkernel44.optiq.editor.photo.PhotoViewModel
 import io.github.linuxkernel44.optiq.ui.OptiqColors
 import io.github.linuxkernel44.optiq.ui.OptiqIcons
 import io.github.linuxkernel44.optiq.ui.Pill
-import io.github.linuxkernel44.optiq.ui.RoundButton
-import io.github.linuxkernel44.optiq.ui.glass
-import kotlinx.coroutines.delay
+import io.github.linuxkernel44.optiq.ui.TextTabs
+import io.github.linuxkernel44.optiq.ui.ToolButton
 import java.util.Locale
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 private enum class Tab(val title: String) {
     AI("AI"), LIGHT("Light"), COLOR("Color"), CURVES("Curves"), MIXER("Mixer"), GRADE("Grade"), EFFECTS("Effects"), GEOMETRY("Geometry"), LOOKS("Looks")
 }
 
-private val SidePanel = 330.dp
-private val BottomPanel = 344.dp
+private val BottomPanel = 348.dp
 
 @Composable
 fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: () -> Unit) {
@@ -100,18 +89,9 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: 
     }
 
     val landscape = isLandscape()
-    val tint = if (neutral) OptiqColors.NeutralPanel else OptiqColors.Glass
+    val panelColor = if (neutral) OptiqColors.NeutralPanel else OptiqColors.Surface
     val backdrop = rememberLayerBackdrop()
-    val safe = WindowInsets.safeDrawing
-    val insets = safe.asPaddingValues()
-    val direction = LocalLayoutDirection.current
-
-    val stage = Modifier.padding(
-        start = insets.calculateStartPadding(direction) + 10.dp,
-        end = insets.calculateEndPadding(direction) + if (landscape) SidePanel + 20.dp else 10.dp,
-        top = insets.calculateTopPadding() + 64.dp,
-        bottom = insets.calculateBottomPadding() + if (landscape) 10.dp else BottomPanel + 20.dp,
-    )
+    val stage = Modifier.padding(stagePadding(landscape, BottomPanel))
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
@@ -119,41 +99,25 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: 
             Stage(state, stage)
         }
 
-        // Scopes sit over the top corner of the picture; tapping goes through the three kinds and off.
-        Box(stage) {
-            val scope = state.scopeImage
-            val describe = Modifier
-                .padding(4.dp)
-                .semantics { contentDescription = "Scope: ${state.scope?.title ?: "off"}. Tap to change." }
-            if (scope == null) {
-                Pill("Scope", model::cycleScope, describe, selected = state.scope != null)
-            } else {
+        // The scope sits over the top corner of the picture; tapping it goes on to the next kind.
+        state.scopeImage?.let { scope ->
+            Box(stage) {
                 Image(
                     scope,
-                    contentDescription = null,
-                    describe
+                    contentDescription = "Scope: ${state.scope?.title}. Tap to change.",
+                    Modifier
+                        .padding(8.dp)
                         .width(150.dp)
                         .height(100.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = model::cycleScope),
                 )
             }
         }
 
-        Row(
-            Modifier
-                .align(Alignment.TopStart)
-                .windowInsetsPadding(safe.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-                .padding(end = if (landscape) SidePanel + 20.dp else 0.dp)
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            // Tight enough for every button to fit on a 360 dp wide screen.
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RoundButton(OptiqIcons.Back, "Back", leave, size = TopButton)
-            Spacer(Modifier.weight(1f))
-            RoundButton(
+        TopBar(landscape, leave) {
+            ToolButton(OptiqIcons.Scope, "Scope: ${state.scope?.title ?: "off"}. Tap to change.", model::cycleScope, selected = state.scope != null)
+            ToolButton(
                 OptiqIcons.Palette,
                 if (neutral) "Gray surround on. Switch to black" else "Black surround on. Switch to gray",
                 {
@@ -161,58 +125,39 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: 
                     preferences.edit().putBoolean("neutral", neutral).apply()
                 },
                 selected = neutral,
-                color = androidx.compose.ui.graphics.Color.White,
-                ink = OptiqColors.Black,
-                size = TopButton,
             )
             CompareButton(model, state.comparing)
-            RoundButton(OptiqIcons.Undo, "Undo", model::undo, size = TopButton, enabled = state.canUndo)
-            RoundButton(OptiqIcons.Redo, "Redo", model::redo, size = TopButton, enabled = state.canRedo)
-            Pill(if (state.exporting) "Saving" else "Export", model::export, selected = true, enabled = !state.exporting && state.preview != null)
+            ToolButton(OptiqIcons.Undo, "Undo", model::undo, enabled = state.canUndo)
+            ToolButton(OptiqIcons.Redo, "Redo", model::redo, enabled = state.canRedo)
+            Pill(
+                if (state.exporting) "Saving" else "Export",
+                model::export,
+                Modifier.padding(start = 4.dp),
+                selected = true,
+                enabled = !state.exporting && state.preview != null,
+            )
         }
 
-        val panel = if (landscape) {
-            Modifier
-                .align(Alignment.CenterEnd)
-                .windowInsetsPadding(safe.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
-                .padding(10.dp)
-                .width(SidePanel)
-                .fillMaxHeight()
-        } else {
-            Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(safe.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .padding(10.dp)
-                .fillMaxWidth()
-                .height(BottomPanel)
-        }
-        Column(
-            panel.glass(backdrop, 34.dp, tint).padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Tab.entries.forEach { entry ->
-                    Pill(entry.title, { tab = entry }, selected = tab == entry, color = androidx.compose.ui.graphics.Color.White, ink = OptiqColors.Black)
-                }
-            }
+        ToolPanel(landscape, BottomPanel, panelColor) {
+            // Each tool opens at its top; a fade says when there is more below.
+            val scroll = remember(tab) { ScrollState(0) }
             Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                Modifier.weight(1f).fadeBelow(scroll, panelColor).verticalScroll(scroll).padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 key(tab) {
                     when (tab) {
                         Tab.AI -> AiTool(model, state, onModels)
                         Tab.CURVES -> CurveTool(state.adjustments.curves, model)
-                        Tab.MIXER -> MixerTool(state.adjustments.mixer, model, backdrop)
-                        Tab.GRADE -> GradeTool(model, state, backdrop)
-                        Tab.LOOKS -> LooksTool(model, state, backdrop)
-                        else -> Controls(tab, state.adjustments, model, backdrop)
+                        Tab.MIXER -> MixerTool(state.adjustments.mixer, model)
+                        Tab.GRADE -> GradeTool(model, state)
+                        Tab.LOOKS -> LooksTool(model, state)
+                        else -> Controls(tab, state.adjustments, model)
                     }
                 }
             }
+            // The tools are at the bottom, nearest the thumb.
+            TextTabs(Tab.entries, tab, { it.title }, { tab = it }, Modifier.padding(top = 4.dp))
         }
 
         state.message?.let { message ->
@@ -225,6 +170,14 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: 
     }
 }
 
+private fun Modifier.fadeBelow(scroll: ScrollState, color: Color) = drawWithContent {
+    drawContent()
+    if (scroll.canScrollForward) {
+        val top = size.height - 28.dp.toPx()
+        drawRect(Brush.verticalGradient(listOf(Color.Transparent, color), top, size.height), Offset(0f, top))
+    }
+}
+
 /** The photo, with pinch to zoom and double tap to fit. */
 @Composable
 private fun Stage(state: PhotoState, modifier: Modifier) {
@@ -233,6 +186,8 @@ private fun Stage(state: PhotoState, modifier: Modifier) {
     Box(
         modifier
             .fillMaxSize()
+            // A zoomed photo stays in its own area instead of running under the buttons.
+            .clipToBounds()
             .pointerInput(state.uri) {
                 detectTransformGestures { _, pan, change, _ ->
                     zoom = (zoom * change).coerceIn(1f, 8f)
@@ -254,7 +209,7 @@ private fun Stage(state: PhotoState, modifier: Modifier) {
                 Text(
                     "This photo could not be opened. It may be damaged, or in a format that is not supported.",
                     Modifier.padding(24.dp),
-                    color = androidx.compose.ui.graphics.Color.White,
+                    color = Color.White,
                     textAlign = TextAlign.Center,
                 )
             } else {
@@ -280,7 +235,7 @@ private fun Stage(state: PhotoState, modifier: Modifier) {
 @Composable
 private fun CompareButton(model: PhotoViewModel, comparing: Boolean) {
     Box {
-        RoundButton(OptiqIcons.Compare, "Hold to see the original", {}, size = TopButton, selected = comparing)
+        ToolButton(OptiqIcons.Compare, "Hold to see the original", {}, selected = comparing)
         Box(
             Modifier
                 .matchParentSize()
@@ -295,8 +250,6 @@ private fun CompareButton(model: PhotoViewModel, comparing: Boolean) {
         )
     }
 }
-
-private val TopButton = 44.dp
 
 private class Slider(val label: String, val read: (Adjustments) -> Float, val write: (Adjustments, Float) -> Adjustments)
 
@@ -316,7 +269,7 @@ private val EFFECTS = listOf(
 )
 
 @Composable
-private fun Controls(tab: Tab, adjustments: Adjustments, model: PhotoViewModel, backdrop: Backdrop) {
+private fun Controls(tab: Tab, adjustments: Adjustments, model: PhotoViewModel) {
     val sliders = when (tab) {
         Tab.LIGHT -> LIGHT
         Tab.COLOR -> COLOR
@@ -338,7 +291,6 @@ private fun Controls(tab: Tab, adjustments: Adjustments, model: PhotoViewModel, 
                 valueText = text,
                 range = -100f..100f,
                 origin = 0f,
-                backdrop = backdrop,
                 onChange = { next -> model.change { slider.write(it, next) } },
                 onRelease = model::commit,
                 onAuto = AiSlider.entries.firstOrNull { it.name.equals(slider.label, ignoreCase = true) && it != AiSlider.VIGNETTE }
@@ -346,12 +298,12 @@ private fun Controls(tab: Tab, adjustments: Adjustments, model: PhotoViewModel, 
             )
         }
     }
-    if (tab == Tab.GEOMETRY) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (tab == Tab.GEOMETRY) {
             Pill("Rotate", { model.apply { it.rotated() } }, icon = OptiqIcons.RotateRight)
             Pill("Mirror", { model.apply { it.flipped() } }, icon = OptiqIcons.Mirror, selected = adjustments.mirrored)
+        } else {
+            Pill("Reset all", { model.apply { it.geometryOnly() } }, enabled = adjustments != adjustments.geometryOnly())
         }
-    } else {
-        Pill("Reset all", { model.apply { it.geometryOnly() } }, enabled = adjustments != adjustments.geometryOnly())
     }
 }
