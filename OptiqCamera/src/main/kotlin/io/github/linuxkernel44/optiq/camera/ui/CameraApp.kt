@@ -1,6 +1,7 @@
 package io.github.linuxkernel44.optiq.camera.ui
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -119,9 +120,14 @@ private fun CameraScreen(model: CameraViewModel) {
     val deviceOrientation by rememberDeviceOrientation(displayDegrees)
     val scope = rememberCoroutineScope()
 
-    var showGrid by rememberSaveable { mutableStateOf(true) }
-    var showLevel by rememberSaveable { mutableStateOf(true) }
-    var timerSeconds by rememberSaveable { mutableIntStateOf(0) }
+    // These stay as they were left, from one launch to the next.
+    val preferences = remember { context.getSharedPreferences("screen", Context.MODE_PRIVATE) }
+    var showGrid by remember { mutableStateOf(preferences.getBoolean("grid", true)) }
+    var showLevel by remember { mutableStateOf(preferences.getBoolean("level", true)) }
+    var timerSeconds by remember { mutableIntStateOf(preferences.getInt("timer", 0)) }
+    LaunchedEffect(showGrid, showLevel, timerSeconds) {
+        preferences.edit().putBoolean("grid", showGrid).putBoolean("level", showLevel).putInt("timer", timerSeconds).apply()
+    }
     var pro by rememberSaveable { mutableStateOf(false) }
     var peaking by rememberSaveable { mutableStateOf(false) }
     var zebras by rememberSaveable { mutableStateOf(false) }

@@ -75,6 +75,12 @@ class History<T>(initial: T) {
         future.clear()
     }
 
+    /** Replaces the current step, so that a refinement is undone together with what it refines. */
+    fun amend(value: T) {
+        committed = value
+        future.clear()
+    }
+
     fun undo(): T {
         if (canUndo) {
             future.addLast(committed)

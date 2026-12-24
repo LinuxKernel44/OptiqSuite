@@ -38,8 +38,6 @@ data class PhotoState(
     val failed: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    /** True while there are changes that were not exported. */
-    val dirty: Boolean = false,
     val exporting: Boolean = false,
     val exported: Uri? = null,
     val message: String? = null,
@@ -82,7 +80,9 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
     private var aiJob: Job? = null
 
     private var history = History(Adjustments())
-    private var exportedAdjustments = Adjustments()
+    private val edits = Edits(application)
+    /** Where the open photo's edit is kept, once known. */
+    private var editKey: String? = null
     private val loaded = MutableStateFlow(false)
 
     private val _state = MutableStateFlow(PhotoState())
@@ -105,7 +105,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
         cancelAi()
         loaded.value = false
         history = History(Adjustments())
-        exportedAdjustments = Adjustments()
+        editKey = null
         _state.value = PhotoState(
             uri = uri,
             luts = Looks.luts(getApplication()),
@@ -113,6 +113,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
         )
         viewModelScope.launch {
             try {
+                restore(uri)
                 withContext(renderThread) { load(previewRenderer, uri, PREVIEW_EDGE) }
                 loaded.value = true
             } catch (e: Exception) {
@@ -120,6 +121,20 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                 report("This photo could not be opened", e)
             }
         }
+    }
+
+    /** Brings back the edit this photo was left with. */
+    private suspend fun restore(uri: Uri) {
+        val (key, saved) = withContext(Dispatchers.IO) { edits.key(uri).let { it to edits.load(it) } }
+        // Another photo may have been opened, or this one already edited, in the meantime.
+        if (_state.value.uri != uri) return
+        editKey = key
+        if (saved == null || _state.value.adjustments != Adjustments()) return
+        // A lookup table removed since then is left out.
+        val usable = saved.copy(lut = saved.lut?.takeIf { it in _state.value.luts })
+        history.commit(usable)
+        _state.update { it.copy(adjustments = usable, message = "Your earlier edit is back. Undo shows the original.") }
+        publishHistory()
     }
 
     /** Puts the photo into [renderer], developing it first if it is a RAW file. Render thread only. */
@@ -141,6 +156,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
     fun reset() {
         cancelAi()
         loaded.value = false
+        editKey = null
         _state.value = PhotoState()
     }
 
@@ -247,10 +263,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Live change while a slider moves. Call [commit] when it is released. */
     fun change(transform: (Adjustments) -> Adjustments) {
-        _state.update {
-            val adjustments = transform(it.adjustments)
-            it.copy(adjustments = adjustments, dirty = adjustments != exportedAdjustments)
-        }
+        _state.update { it.copy(adjustments = transform(it.adjustments)) }
     }
 
     fun commit() {
@@ -302,15 +315,7 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val saved = withContext(Dispatchers.IO) { PhotoFiles.export(context, rendered, uri, shooting) }
                 rendered.recycle()
-                exportedAdjustments = current.adjustments
-                _state.update {
-                    it.copy(
-                        exporting = false,
-                        exported = saved,
-                        dirty = it.adjustments != exportedAdjustments,
-                        message = "Saved in Pictures/OptiqSuite",
-                    )
-                }
+                _state.update { it.copy(exporting = false, exported = saved, message = "Saved in Pictures/OptiqSuite") }
             } catch (e: Exception) {
                 report("Export failed. Check free storage.", e)
             } catch (e: OutOfMemoryError) {
@@ -329,30 +334,67 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun type(wish: String) = updateAi { it.copy(wish = wish) }
 
-    /** Balances tone and color from the photo itself; a model, when there is one, says what the scene is. */
+    /**
+     * Balances tone and color from the photo itself, at once. A model, when there is one, then says
+     * what the scene is, and the balance is refined for scenes that should keep their mood.
+     */
     fun autoGrade() = runAi {
         val original = original() ?: return@runAi
-        var scene: String? = null
-        if (_state.value.ai.tier != null) {
-            updateAi { it.copy(busy = "Looking at the photo") }
-            scene = AiEdit.scene(
+        val before = _state.value.adjustments
+        val auto = withContext(Dispatchers.Default) { AutoAdjust.measure(original.pixels) }
+        val graded = balanced(before, auto)
+        apply { graded }
+        val done = if (auto == Adjustments()) "This one is already well balanced." else "Balanced light and color."
+        updateAi { it.copy(reply = done) }
+        if (_state.value.ai.tier == null) return@runAi
+
+        updateAi { it.copy(busy = "Looking at the photo to refine") }
+        val scene = try {
+            AiEdit.scene(
                 ai.generate(
                     AiRequest(AiEdit.SCENE_SYSTEM, "Which scene is this?", original.jpeg, AiEdit.SCENE_GRAMMAR, 20),
                     ::stage,
                 ),
             )
+        } catch (e: AiException) {
+            updateAi { it.copy(reply = "$done The AI could not refine it: ${e.message}") }
+            return@runAi
         }
-        val auto = withContext(Dispatchers.Default) { AutoAdjust.measure(original.pixels, AiEdit.mood(scene)) }
-        apply { current -> AiSlider.entries.filter { it != AiSlider.VIGNETTE }.fold(current) { edited, slider -> slider.write(edited, slider.read(auto)) } }
-        val seen = scene?.takeIf { it != "other" }?.let { " for this $it photo" }.orEmpty()
-        updateAi { it.copy(reply = if (auto == Adjustments()) "This one is already well balanced." else "Balanced light and color$seen.") }
+        // Whatever was changed by hand in the meantime wins.
+        if (_state.value.adjustments != graded) return@runAi
+        val mood = AiEdit.mood(scene)
+        if (mood != Mood.NEUTRAL) {
+            val refined = balanced(before, withContext(Dispatchers.Default) { AutoAdjust.measure(original.pixels, mood) })
+            if (_state.value.adjustments != graded) return@runAi
+            // One step to undo, not two.
+            if (graded == before) history.commit(refined) else history.amend(refined)
+            change { refined }
+            publishHistory()
+        }
+        if (scene != null && scene != "other") {
+            val told = if (_state.value.adjustments == before) "This $scene photo is already well balanced." else "Balanced light and color for this $scene photo."
+            updateAi { it.copy(reply = told) }
+        }
     }
 
-    /** Sets one slider to what measuring the photo suggests. No model is involved. */
-    fun autoSlider(slider: AiSlider) = runAi {
-        val original = original() ?: return@runAi
-        val auto = withContext(Dispatchers.Default) { AutoAdjust.measure(original.pixels) }
-        apply { slider.write(it, slider.read(auto)) }
+    private fun balanced(onto: Adjustments, auto: Adjustments) =
+        AiSlider.entries.filter { it != AiSlider.VIGNETTE }.fold(onto) { edited, slider -> slider.write(edited, slider.read(auto)) }
+
+    /** Sets one slider to what measuring the photo suggests. No model is involved, so none is waited for. */
+    fun autoSlider(slider: AiSlider) {
+        val uri = _state.value.uri
+        viewModelScope.launch {
+            try {
+                val original = original() ?: return@launch
+                val auto = withContext(Dispatchers.Default) { AutoAdjust.measure(original.pixels) }
+                if (_state.value.uri != uri) return@launch
+                this@PhotoViewModel.apply { slider.write(it, slider.read(auto)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                report("That did not work", e)
+            }
+        }
     }
 
     /** Edits the photo the way the words ask. */
@@ -442,7 +484,10 @@ class PhotoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun publishHistory() = _state.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
+    private fun publishHistory() {
+        editKey?.let { edits.save(it, history.committed) }
+        _state.update { it.copy(canUndo = history.canUndo, canRedo = history.canRedo) }
+    }
 
     private fun report(message: String, cause: Throwable) {
         Log.e("OptiqEditor", message, cause)

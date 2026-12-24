@@ -77,9 +77,8 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: 
     val preferences = remember { context.getSharedPreferences("editor", Context.MODE_PRIVATE) }
     var neutral by remember { mutableStateOf(preferences.getBoolean("neutral", false)) }
     var tab by rememberSaveable { mutableStateOf(Tab.LIGHT) }
-    var confirmLeave by rememberSaveable { mutableStateOf(false) }
-    val leave = { if (state.dirty) confirmLeave = true else onLeave() }
-    BackHandler { leave() }
+    // Nothing to confirm on the way out: the edit is kept for the next visit.
+    BackHandler { onLeave() }
 
     LaunchedEffect(state.message) {
         if (state.message != null) {
@@ -115,7 +114,7 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: 
             }
         }
 
-        TopBar(landscape, leave) {
+        TopBar(landscape, onLeave) {
             ToolButton(OptiqIcons.Scope, "Scope: ${state.scope?.title ?: "off"}. Tap to change.", model::cycleScope, selected = state.scope != null)
             ToolButton(
                 OptiqIcons.Palette,
@@ -163,9 +162,6 @@ fun PhotoScreen(model: PhotoViewModel, uri: Uri, onModels: () -> Unit, onLeave: 
         state.message?.let { message ->
             val saved = state.exported
             Toast(message, backdrop, action = saved?.let { "Share" }) { saved?.let { share(context, it, "image/jpeg") } }
-        }
-        if (confirmLeave) {
-            DiscardDialog(backdrop, onDiscard = { confirmLeave = false; onLeave() }, onKeep = { confirmLeave = false })
         }
     }
 }

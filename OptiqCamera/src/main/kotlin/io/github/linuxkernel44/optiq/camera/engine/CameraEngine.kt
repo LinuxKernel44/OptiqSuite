@@ -34,6 +34,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.PowerManager
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
@@ -61,7 +62,7 @@ class CameraEngine(private val context: Context) {
     private val sound = MediaActionSound()
     private val prefs = context.getSharedPreferences("camera", Context.MODE_PRIVATE)
 
-    private val _state = MutableStateFlow(CameraState(lastShot = restoreLastShot()))
+    private val _state = MutableStateFlow(restoreState())
     val state: StateFlow<CameraState> = _state.asStateFlow()
 
     private var texture: SurfaceTexture? = null
@@ -77,6 +78,9 @@ class CameraEngine(private val context: Context) {
     private var rawReader: ImageReader? = null
     private var info: CameraCharacteristics? = null
 
+    /** Heeds the phone's temperature, only while recording. */
+    private var thermalListener: PowerManager.OnThermalStatusChangedListener? = null
+
     private var normalLenses = emptyList<Lens>()
     private var rawLenses = emptyList<Lens>()
     private var highSpeedLenses = emptyList<Lens>()
@@ -84,7 +88,10 @@ class CameraEngine(private val context: Context) {
     /** The last automatic choices, the starting point when a setting is made manual. */
     private var metered = Metered()
     private var meteredColors: ColorSpaceTransform? = null
-    private val qualityByFacing = mutableMapOf<Boolean, VideoQuality>()
+    private val qualityByFacing = listOfNotNull(
+        decodeVideoQuality(prefs.getString(QUALITY_BACK, null))?.let { false to it },
+        decodeVideoQuality(prefs.getString(QUALITY_FRONT, null))?.let { true to it },
+    ).toMap(mutableMapOf())
     private var frames = 0
 
     private var pendingRawImage: Image? = null
@@ -178,6 +185,7 @@ class CameraEngine(private val context: Context) {
         }
         _state.update { it.copy(lens = lens, zoom = lens.zoom, videoQuality = quality) }
         useLensList()
+        keepSetup()
         val chosen = _state.value.lens ?: return@post
         if (chosen.cameraId == state.lens?.cameraId && device != null) applyZoom(chosen.zoom) else restart()
     }
@@ -193,6 +201,7 @@ class CameraEngine(private val context: Context) {
         if (_state.value.mode == mode || _state.value.recordingSince != null) return@post
         _state.update { it.copy(mode = mode, flash = FlashMode.OFF) }
         useLensList()
+        keepSetup()
         restart()
     }
 
@@ -200,6 +209,7 @@ class CameraEngine(private val context: Context) {
         if (_state.value.raw == raw || _state.value.recordingSince != null) return@post
         _state.update { it.copy(raw = raw) }
         useLensList()
+        keepSetup()
         restart()
     }
 
@@ -223,6 +233,7 @@ class CameraEngine(private val context: Context) {
         if (state.recordingSince != null || quality == state.videoQuality) return@post
         _state.update { it.copy(videoQuality = quality) }
         useLensList()
+        keepSetup()
         if (_state.value.lens?.cameraId != state.lens?.cameraId) return@post restart()
         // High speed leaves exposure, focus and white balance to the camera.
         request?.let {
@@ -321,6 +332,7 @@ class CameraEngine(private val context: Context) {
         }
         flashAsked = setup.flash != null && setup.flash != FlashMode.OFF
         pendingVideo = setup.video.takeIf { mode == CaptureMode.VIDEO }
+        keepSetup()
         restart()
     }
 
@@ -349,6 +361,8 @@ class CameraEngine(private val context: Context) {
             highSpeedLenses = LensCatalog.loadHighSpeed(manager, normalLenses)
             val main = normalLenses.firstOrNull { !it.front && it.ratio == 1f } ?: normalLenses.firstOrNull()
             _state.update { it.copy(lenses = normalLenses, lens = main, zoom = main?.zoom ?: 1f) }
+            // A restored RAW or high speed setting has its own set of lenses.
+            useLensList()
         }
         val lens = _state.value.lens ?: return fail("No camera found on this device", null)
         val characteristics = manager.getCameraCharacteristics(lens.cameraId)
@@ -961,6 +975,11 @@ class CameraEngine(private val context: Context) {
         val quality = state.videoQuality ?: return@post
         val preview = previewSurface ?: return@post
         if (!state.ready || state.startingRecording || recorder != null) return@post
+        val room = freeBytes() - STORAGE_RESERVE
+        if (room < SMALLEST_CLIP) {
+            _state.update { it.copy(message = "Not enough free storage to record") }
+            return@post
+        }
         _state.update { it.copy(startingRecording = true) }
         try {
             val uri = SuiteMedia.createCapture(context, SuiteMedia.fileName("OQ", "mp4"), "video/mp4")
@@ -975,6 +994,8 @@ class CameraEngine(private val context: Context) {
                 setVideoSource(MediaRecorder.VideoSource.SURFACE)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setOutputFile(file.fileDescriptor)
+                // Stops the clip while there is still room to close it properly.
+                setMaxFileSize(room)
                 setVideoEncoder(MediaRecorder.VideoEncoder.HEVC)
                 setVideoSize(quality.width, quality.height)
                 setVideoFrameRate(quality.fps)
@@ -990,6 +1011,16 @@ class CameraEngine(private val context: Context) {
                 setOrientationHint(
                     Geometry.outputRotation(state.sensorOrientation, deviceOrientation, state.lens?.front == true),
                 )
+                setOnErrorListener { _, what, extra ->
+                    Log.e(TAG, "Recorder error $what, $extra")
+                    endRecording(media, "Recording stopped after an error. The clip was saved.")
+                }
+                setOnInfoListener { _, what, _ ->
+                    if (what == MediaRecorder.MEDIA_RECORDER_INFO_MAX_FILESIZE_REACHED) {
+                        val full = freeBytes() < 2 * STORAGE_RESERVE
+                        endRecording(media, if (full) "Storage is almost full. The clip was saved." else "The clip reached its largest size and was saved.")
+                    }
+                }
                 prepare()
             }
             val recordSurface = media.surface
@@ -1011,6 +1042,7 @@ class CameraEngine(private val context: Context) {
                 media.start()
                 _state.update { it.copy(startingRecording = false, recordingSince = SystemClock.elapsedRealtime()) }
                 watchForFrames(media, quality)
+                watchRecording(media)
             }
         } catch (e: Exception) {
             abandonRecording()
@@ -1029,6 +1061,48 @@ class CameraEngine(private val context: Context) {
                 restart()
             }
         }, FRAMES_TIMEOUT_MS)
+    }
+
+    /** Ends a clip that would otherwise go on unnoticed with nothing, or too much, going into it. */
+    private fun watchRecording(media: MediaRecorder) {
+        val power = context.getSystemService(PowerManager::class.java)
+        var warned = false
+        val heat = PowerManager.OnThermalStatusChangedListener { status ->
+            if (status >= PowerManager.THERMAL_STATUS_CRITICAL) {
+                endRecording(media, "The phone got too hot. The clip was saved.")
+            } else if (status >= PowerManager.THERMAL_STATUS_SEVERE && !warned && recorder === media) {
+                warned = true
+                _state.update { it.copy(message = "The phone is getting hot") }
+            }
+        }
+        thermalListener = heat
+        power.addThermalStatusListener(executor, heat)
+
+        var seen = framesSeen
+        val check = object : Runnable {
+            override fun run() {
+                if (recorder !== media) return
+                if (framesSeen == seen) return endRecording(media, "The camera stopped sending pictures. The clip was saved.")
+                seen = framesSeen
+                // Something else may be filling the storage.
+                if (freeBytes() < STORAGE_RESERVE / 2) return endRecording(media, "Storage is almost full. The clip was saved.")
+                handler.postDelayed(this, CHECK_MS)
+            }
+        }
+        handler.postDelayed(check, CHECK_MS)
+    }
+
+    private fun endRecording(media: MediaRecorder, reason: String) {
+        if (recorder !== media || _state.value.recordingSince == null) return
+        finishRecording(reason)
+        restart()
+    }
+
+    private fun freeBytes(): Long = context.getExternalFilesDir(null)?.usableSpace ?: Long.MAX_VALUE
+
+    private fun stopWatchingHeat() {
+        thermalListener?.let { context.getSystemService(PowerManager::class.java).removeThermalStatusListener(it) }
+        thermalListener = null
     }
 
     fun stopRecording() = post {
@@ -1053,11 +1127,17 @@ class CameraEngine(private val context: Context) {
         return if (quality.fps > 30) base * 3 / 2 else base
     }
 
-    private fun finishRecording() {
+    /** [reason] says why the clip ended, when it was not the user who ended it. */
+    private fun finishRecording(reason: String? = null) {
         val media = recorder ?: return
         val uri = recordingUri
-        val recorded = _state.value.recordingSince != null
-        val saved = recorded && runCatching { media.stop() }.isSuccess
+        val since = _state.value.recordingSince
+        val recorded = since != null
+        val stopped = recorded && runCatching { media.stop() }.isSuccess
+        // A long clip that would not close is kept: it can still be repaired, but not once deleted.
+        val damaged = since != null && !stopped && SystemClock.elapsedRealtime() - since > KEEP_AFTER_MS
+        val saved = stopped || damaged
+        stopWatchingHeat()
         media.release()
         recorder = null
         recordingFile?.close()
@@ -1068,15 +1148,18 @@ class CameraEngine(private val context: Context) {
                 SuiteMedia.publish(context, uri)
                 remember(Shot(uri, "video/mp4"))
                 sound.play(MediaActionSound.STOP_VIDEO_RECORDING)
+                val message = if (damaged) "The clip did not close properly. It was kept but may not play." else reason
+                if (message != null) _state.update { it.copy(message = message) }
             } else {
                 SuiteMedia.discard(context, uri)
-                if (recorded) _state.update { it.copy(message = "The clip was too short to save") }
+                if (recorded) _state.update { it.copy(message = if (reason == null) "The clip was too short to save" else "The clip could not be saved") }
             }
         }
         _state.update { it.copy(recordingSince = null, startingRecording = false) }
     }
 
     private fun abandonRecording() {
+        stopWatchingHeat()
         recorder?.release()
         recorder = null
         recordingFile?.close()
@@ -1091,6 +1174,25 @@ class CameraEngine(private val context: Context) {
     private fun remember(shot: Shot) {
         prefs.edit().putString("lastUri", shot.uri.toString()).putString("lastType", shot.mimeType).apply()
         _state.update { it.copy(lastShot = shot) }
+    }
+
+    /** The setup the camera was left in. */
+    private fun restoreState() = CameraState(
+        lastShot = restoreLastShot(),
+        mode = if (prefs.getBoolean("video", false)) CaptureMode.VIDEO else CaptureMode.PHOTO,
+        raw = prefs.getBoolean("raw", false),
+        videoQuality = decodeVideoQuality(prefs.getString(QUALITY_BACK, null)),
+    )
+
+    private fun keepSetup() {
+        val state = _state.value
+        prefs.edit().apply {
+            putBoolean("video", state.mode == CaptureMode.VIDEO)
+            putBoolean("raw", state.raw)
+            val quality = state.videoQuality
+            val lens = state.lens
+            if (quality != null && lens != null) putString(if (lens.front) QUALITY_FRONT else QUALITY_BACK, quality.encode())
+        }.apply()
     }
 
     private fun restoreLastShot(): Shot? {
@@ -1115,6 +1217,12 @@ class CameraEngine(private val context: Context) {
         const val FRAMES_TIMEOUT_MS = 2_500L
         const val OPEN_RETRIES = 3
         const val OPEN_RETRY_MS = 2_000L
+        const val STORAGE_RESERVE = 500_000_000L
+        const val SMALLEST_CLIP = 200_000_000L
+        const val CHECK_MS = 3_000L
+        const val KEEP_AFTER_MS = 5_000L
+        const val QUALITY_BACK = "quality.back"
+        const val QUALITY_FRONT = "quality.front"
 
         val IDENTITY = ColorSpaceTransform(intArrayOf(1, 1, 0, 1, 0, 1, 0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1))
     }

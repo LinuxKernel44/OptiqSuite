@@ -34,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.background
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -94,9 +96,12 @@ private fun rememberSpeak(ai: CameraAi): () -> Unit {
     }
 }
 
+/** These two sit over the picture, so they carry their own backing to stay visible on a bright one. */
+private val OverPicture = Modifier.background(Color.Black.copy(alpha = 0.4f), CircleShape)
+
 @Composable
 fun AdvisorButton(state: CameraAiState, ready: Boolean, ai: CameraAi, iconRotation: Float, frame: () -> Bitmap?) {
-    ToolButton(OptiqIcons.Sparkle, "Scene advisor", { frame()?.let(ai::advise) }, enabled = state.busy == null && ready, rotation = Modifier.rotate(iconRotation))
+    ToolButton(OptiqIcons.Sparkle, "Scene advisor", { frame()?.let(ai::advise) }, OverPicture, enabled = state.busy == null && ready, rotation = Modifier.rotate(iconRotation))
 }
 
 @Composable
@@ -105,7 +110,7 @@ fun VoiceButton(state: CameraAiState, ai: CameraAi, iconRotation: Float) {
     if (state.listening) {
         RoundButton(OptiqIcons.Stop, "Done speaking", speak, size = 44.dp, selected = true, color = OptiqColors.Accent, ink = OptiqColors.OnAccent, rotation = Modifier.rotate(iconRotation))
     } else {
-        ToolButton(OptiqIcons.Mic, "Voice setup", speak, enabled = state.busy == null, rotation = Modifier.rotate(iconRotation))
+        ToolButton(OptiqIcons.Mic, "Voice setup", speak, OverPicture, enabled = state.busy == null, rotation = Modifier.rotate(iconRotation))
     }
 }
 

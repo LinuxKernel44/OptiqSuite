@@ -34,7 +34,8 @@ import the files if you already have them.
 - **Describe the look** (editor): type or say "warmer", "black and white", "more detail in the
   shadows", and the sliders move. Everything stays adjustable and can be undone.
 
-Without a model, Auto grade and the per-slider Auto (the sparkle beside each name) still work.
+Without a model, Auto grade and the per-slider Auto (the sparkle beside each name) still work. With a model,
+Auto grade applies its correction at once and refines it when the model has looked.
 
 On a Galaxy S10 with the Light model, the first answer takes about 10 seconds more for loading;
 reading a picture then takes 15 to 25 seconds and a typed request about 10. Newer phones are
@@ -48,6 +49,8 @@ OptiqCamera:
   (exposure, focus and white balance are automatic at 120 fps)
 - Lens buttons, tap to focus, pinch to zoom, front camera
 - Flash modes, self-timer, grid, volume-key shutter
+- Keeps your mode, RAW, video quality, grid, level and timer between launches
+- Saves a clip in progress before storage runs out or the phone overheats
 - Level: a horizon line, or two crosses to square up when aimed straight down
 - Tap the thumbnail to edit your latest shot, or hold it to open the library
 - Device report: what your phone's cameras and encoders allow third-party apps to do
@@ -61,6 +64,7 @@ OptiqEditor:
 - RAW development with LibRaw: DNG, CR3, NEF, ARW and other formats
 - Rotate, mirror, undo and redo, compare with original, neutral viewing surround
 - JPEG export that keeps the capture metadata
+- Each photo's edit is kept and comes back when you open it again
 - AI tools (see above)
 - Library of the suite's shots and exports, with star ratings, filters and sharing
 - Video: trim, remove audio, export (the color tools apply to photos only)

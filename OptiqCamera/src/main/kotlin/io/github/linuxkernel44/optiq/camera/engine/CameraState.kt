@@ -15,6 +15,20 @@ data class VideoQuality(val width: Int, val height: Int, val fps: Int, val highS
         }
 }
 
+/** How a chosen video quality is kept between launches. */
+fun VideoQuality.encode() = "$width,$height,$fps,$highSpeed"
+
+/** Null for anything that is not a video quality. */
+fun decodeVideoQuality(text: String?): VideoQuality? {
+    val parts = text?.split(',')?.takeIf { it.size == 4 } ?: return null
+    return VideoQuality(
+        parts[0].toIntOrNull() ?: return null,
+        parts[1].toIntOrNull() ?: return null,
+        parts[2].toIntOrNull() ?: return null,
+        parts[3] == "true",
+    )
+}
+
 data class Shot(val uri: Uri, val mimeType: String)
 
 /** Manual overrides. A null value means the camera decides. */

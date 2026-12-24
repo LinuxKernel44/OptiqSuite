@@ -18,8 +18,8 @@ android {
         applicationId = "io.github.linuxkernel44.optiqeditor"
         minSdk = 31
         targetSdk = 37
-        versionCode = 7
-        versionName = "0.3.2"
+        versionCode = 8
+        versionName = "0.3.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         androidResources.localeFilters += "en"
     }

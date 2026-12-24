@@ -3,7 +3,11 @@ package io.github.linuxkernel44.optiq.ui.liquid
 
 import io.github.linuxkernel44.optiq.ui.OptiqColors
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,10 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -48,6 +52,7 @@ import com.kyant.backdrop.shadow.InnerShadow
 import com.kyant.backdrop.shadow.Shadow
 import com.kyant.shapes.Capsule
 import kotlinx.coroutines.flow.collectLatest
+import kotlin.math.abs
 
 private const val TICKS = 40
 private const val MAJOR_EVERY = 5
@@ -75,6 +80,11 @@ fun LiquidSlider(
     val trackBackdrop = rememberLayerBackdrop()
     val surfaceBackdrop = rememberCanvasBackdrop { drawRect(surface) }
     val haptics = LocalHapticFeedback.current
+    // The gestures outlive a composition, so they read the latest of everything.
+    val latestValue by rememberUpdatedState(value)
+    val latestChange by rememberUpdatedState(onValueChange)
+    val latestFinished by rememberUpdatedState(onValueChangeFinished)
+    val latestOrigin by rememberUpdatedState(origin)
 
     BoxWithConstraints(
         modifier
@@ -94,9 +104,8 @@ fun LiquidSlider(
 
         val isLtr = LocalLayoutDirection.current == LayoutDirection.Ltr
         val animationScope = rememberCoroutineScope()
-        var didDrag by remember { mutableStateOf(false) }
-        // Rebuilt when the range or width changes, both of which the drag math depends on.
-        val dampedDragAnimation = remember(animationScope, valueRange, trackWidth) {
+        // Draws and moves the needle; the gestures are on the whole scale, below.
+        val dampedDragAnimation = remember(animationScope, valueRange) {
             DampedDragAnimation(
                 animationScope = animationScope,
                 initialValue = value(),
@@ -105,23 +114,8 @@ fun LiquidSlider(
                 initialScale = 1f,
                 pressedScale = 1.5f,
                 onDragStarted = {},
-                onDragStopped = {
-                    if (didDrag) {
-                        onValueChange(targetValue)
-                        didDrag = false
-                        onValueChangeFinished()
-                    }
-                },
-                onDrag = { _, dragAmount ->
-                    if (!didDrag) {
-                        didDrag = dragAmount.x != 0f
-                    }
-                    val delta = span * (dragAmount.x / trackWidth)
-                    val next = if (isLtr) (targetValue + delta).coerceIn(valueRange) else (targetValue - delta).coerceIn(valueRange)
-                    // A click under the finger on passing the neutral value.
-                    if ((targetValue - origin) * (next - origin) < 0f) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onValueChange(next)
-                }
+                onDragStopped = {},
+                onDrag = { _, _ -> },
             )
         }
         LaunchedEffect(dampedDragAnimation) {
@@ -138,16 +132,50 @@ fun LiquidSlider(
                 .layerBackdrop(trackBackdrop)
                 .fillMaxWidth()
                 .height(32.dp)
-                .pointerInput(animationScope, dampedDragAnimation) {
+                // A sideways drag anywhere on the scale turns it, like a lens ring. A vertical one
+                // is left to the panel, so that scrolling never changes a value.
+                .pointerInput(dampedDragAnimation, trackWidth, isLtr) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var first = 0f
+                        awaitHorizontalTouchSlopOrCancellation(down.id) { change, over ->
+                            change.consume()
+                            first = over
+                        } ?: return@awaitEachGesture
+                        var at = latestValue()
+                        fun move(pixels: Float) {
+                            val delta = span * (pixels / trackWidth)
+                            val next = (if (isLtr) at + delta else at - delta).coerceIn(valueRange)
+                            // A click under the finger on passing the neutral value.
+                            if ((at - latestOrigin) * (next - latestOrigin) < 0f) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            at = next
+                            latestChange(next)
+                        }
+                        dampedDragAnimation.press()
+                        try {
+                            move(first)
+                            horizontalDrag(down.id) {
+                                move(it.positionChange().x)
+                                it.consume()
+                            }
+                        } finally {
+                            dampedDragAnimation.release()
+                            latestFinished()
+                        }
+                    }
+                }
+                .pointerInput(dampedDragAnimation, trackWidth, isLtr) {
                     detectTapGestures { position ->
-                        val delta = span * (position.x / trackWidth)
-                        val targetValue =
-                            (if (isLtr) valueRange.start + delta
-                            else valueRange.endInclusive - delta)
-                                .coerceIn(valueRange)
-                        dampedDragAnimation.animateToValue(targetValue)
-                        onValueChange(targetValue)
-                        onValueChangeFinished()
+                        val needle = trackWidth * dampedDragAnimation.progress
+                        val from = if (isLtr) position.x else trackWidth - position.x
+                        // A touch on the needle that never moved must not nudge the value.
+                        if (abs(from - needle) <= 17.dp.toPx()) return@detectTapGestures
+                        val target = (valueRange.start + span * (from / trackWidth)).coerceIn(valueRange)
+                        dampedDragAnimation.animateToValue(target)
+                        latestChange(target)
+                        latestFinished()
                     }
                 }
         ) {
@@ -159,7 +187,7 @@ fun LiquidSlider(
             for (i in 0..TICKS) {
                 val fraction = i / TICKS.toFloat()
                 val x = inset + (size.width - 2 * inset) * (if (isLtr) fraction else 1f - fraction)
-                val atOrigin = kotlin.math.abs(i - originIndex) < 0.5f
+                val atOrigin = abs(i - originIndex) < 0.5f
                 val major = i % MAJOR_EVERY == 0
                 val height = if (atOrigin) 18.dp.toPx() else if (major) 13.dp.toPx() else 7.dp.toPx()
                 val color = when {
@@ -179,7 +207,6 @@ fun LiquidSlider(
                     val at = inset + (trackWidth - 2 * inset) * dampedDragAnimation.progress
                     translationX = if (isLtr) at - size.width / 2f else size.width / 2f - at
                 }
-                .then(dampedDragAnimation.modifier)
                 .drawBackdrop(
                     backdrop = rememberCombinedBackdrop(surfaceBackdrop, trackBackdrop),
                     shape = { Capsule() },
@@ -213,7 +240,7 @@ fun LiquidSlider(
                         scaleY *= 1f - (velocity * 0.25f).fastCoerceIn(-0.2f, 0.2f)
                     },
                     onDrawSurface = {
-                        val moved = kotlin.math.abs(value() - origin) > span / 2000f
+                        val moved = abs(value() - origin) > span / 2000f
                         val width = 3.dp.toPx()
                         val height = 24.dp.toPx()
                         drawRect(Color.White.copy(alpha = 0.08f * dampedDragAnimation.pressProgress))
