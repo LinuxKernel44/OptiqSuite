@@ -8,8 +8,8 @@ import android.content.pm.PackageInstaller
 import androidx.core.content.IntentCompat
 import java.io.File
 
-/** Hands a checked APK to Android. The result arrives at [InstallReceiver]. */
-internal fun install(context: Context, app: SuiteApp, apk: File): Int {
+/** Opens a session for a checked APK. Once it is committed, the result arrives at [InstallReceiver]. */
+internal fun createSession(context: Context, app: SuiteApp, apk: File): Int {
     val installer = context.packageManager.packageInstaller
     // Sessions left over from attempts that were never finished.
     installer.mySessions.filter { it.appPackageName == app.packageName }.forEach {
@@ -21,27 +21,29 @@ internal fun install(context: Context, app: SuiteApp, apk: File): Int {
         // Android may then skip the question, for an app that installed the last version itself.
         setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
     }
-    val id = installer.createSession(params)
-    try {
-        installer.openSession(id).use { session ->
-            session.openWrite("base.apk", 0, apk.length()).use { output ->
-                apk.inputStream().use { it.copyTo(output) }
-                session.fsync(output)
-            }
-            // Mutable, because Android writes the outcome into it. It names our receiver only.
-            val result = PendingIntent.getBroadcast(
-                context,
-                id,
-                Intent(context, InstallReceiver::class.java).putExtra(EXTRA_PACKAGE, app.packageName),
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            session.commit(result.intentSender)
+    return installer.createSession(params)
+}
+
+/** Copies the APK into the session. This takes a moment. */
+internal fun writeSession(context: Context, id: Int, apk: File) {
+    context.packageManager.packageInstaller.openSession(id).use { session ->
+        session.openWrite("base.apk", 0, apk.length()).use { output ->
+            apk.inputStream().use { it.copyTo(output) }
+            session.fsync(output)
         }
-    } catch (e: Exception) {
-        runCatching { installer.abandonSession(id) }
-        throw e
     }
-    return id
+}
+
+/** Hands the session over to Android. */
+internal fun commitSession(context: Context, app: SuiteApp, id: Int) {
+    // Mutable, because Android writes the outcome into it. It names our receiver only.
+    val result = PendingIntent.getBroadcast(
+        context,
+        id,
+        Intent(context, InstallReceiver::class.java).putExtra(EXTRA_PACKAGE, app.packageName),
+        PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+    context.packageManager.packageInstaller.openSession(id).use { it.commit(result.intentSender) }
 }
 
 private const val EXTRA_PACKAGE = "optiq.package"

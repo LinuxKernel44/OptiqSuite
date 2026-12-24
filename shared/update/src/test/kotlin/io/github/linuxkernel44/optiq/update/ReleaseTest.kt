@@ -76,4 +76,12 @@ class ReleaseTest {
         assertNull(current.available)
         assertEquals(listOf("0.3.5"), current.news.map { it.version.toString() })
     }
+
+    @Test
+    fun forgetsDownloadsThatAreInstalledOrOvertaken() {
+        assertTrue(isSpent(version("0.3.4"), installed = version("0.3.4"), latest = version("0.3.5")))
+        assertTrue(isSpent(version("0.3.4"), installed = null, latest = version("0.3.5")))
+        assertTrue(!isSpent(version("0.3.5"), installed = version("0.3.4"), latest = version("0.3.5")))
+        assertTrue(!isSpent(version("0.3.5"), installed = null, latest = null))
+    }
 }

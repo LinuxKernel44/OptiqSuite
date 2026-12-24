@@ -28,6 +28,9 @@ sealed interface Stage {
     data object Idle : Stage
     data object Waiting : Stage
     data class Downloading(val fraction: Float) : Stage
+
+    /** Downloaded, and held back until the user asks: installing it closes the running app. */
+    data object Ready : Stage
     data object Installing : Stage
     data object NeedsPermission : Stage
     data object NeedsConfirmation : Stage
@@ -80,6 +83,7 @@ class Updater private constructor(private val context: Context) {
     private val queue = ArrayDeque<SuiteApp>()
     private var work: Job? = null
     private var session = -1
+    private var committed = false
     private var confirmation: Intent? = null
 
     /** Set by the update screen while it is in front, so that Android's question can be shown. */
@@ -114,6 +118,8 @@ class Updater private constructor(private val context: Context) {
     }
 
     suspend fun checkNow() = checking.withLock {
+        // Another process may have installed something since this one last looked.
+        refreshInstalled()
         mutableState.update { it.copy(checking = true, error = null) }
         try {
             val releases = withContext(Dispatchers.IO) {
@@ -128,23 +134,46 @@ class Updater private constructor(private val context: Context) {
             }
             val now = System.currentTimeMillis()
             preferences.edit().putLong("checkedAt", now).apply()
-            mutableState.update { it.copy(releases = releases, checkedAt = now, checking = false) }
+            mutableState.update { it.copy(releases = releases, checkedAt = now) }
+            if (queue.isEmpty()) removeSpentDownloads()
         } catch (e: IOException) {
             Log.w(TAG, "Checking for updates failed", e)
-            mutableState.update { it.copy(checking = false, error = e.message ?: "Checking for updates failed.") }
+            mutableState.update { it.copy(error = e.message ?: "Checking for updates failed.") }
+        } finally {
+            mutableState.update { it.copy(checking = false) }
         }
     }
 
     /** Updates or installs [apps] one after the other. The running app goes last: it closes. */
     fun update(apps: List<SuiteApp>) {
-        apps.sortedBy { it.packageName == context.packageName }.forEach {
+        // Android has the running app's update and can close it at any moment, forgetting the queue.
+        if (committed && queue.firstOrNull()?.let(::isRunning) == true && state.value.stage(queue.first()) == Stage.Installing) return
+        apps.forEach {
             if (it !in queue) {
                 queue.addLast(it)
                 setStage(it, Stage.Waiting)
             }
         }
+        putRunningAppLast()
         startNext()
     }
+
+    /** Installing the running app closes it, so it gives up its turn to whatever else is queued. */
+    private fun putRunningAppLast() {
+        val running = queue.find(::isRunning) ?: return
+        if (queue.last() == running) return
+        if (queue.first() == running) {
+            // What it has downloaded so far is kept.
+            work?.cancel()
+            work = null
+            abandon()
+            setStage(running, Stage.Waiting)
+        }
+        queue.remove(running)
+        queue.addLast(running)
+    }
+
+    private fun isRunning(app: SuiteApp) = app.packageName == context.packageName
 
     /** Back from another screen: permission may have been given, or apps installed or removed. */
     fun resume() {
@@ -163,7 +192,9 @@ class Updater private constructor(private val context: Context) {
 
     /** Shows Android's own question again. */
     fun confirm(from: Context) {
-        confirmation?.let { from.startActivity(Intent(it).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        // Without clearing its task, Android can bring back the question of an attempt that was given up.
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        confirmation?.let { from.startActivity(Intent(it).addFlags(flags)) }
     }
 
     fun cancel(app: SuiteApp) {
@@ -217,30 +248,50 @@ class Updater private constructor(private val context: Context) {
         work = scope.launch {
             try {
                 setStage(app, Stage.Downloading(0f))
-                val apk = withContext(Dispatchers.IO) { fetch(app, release, asset) }
-                setStage(app, Stage.Installing)
-                val started = withContext(Dispatchers.IO) {
-                    refusalFor(context, apk, app)?.let {
-                        apk.delete()
-                        throw UpdateException(it)
+                val apk = withContext(Dispatchers.IO) {
+                    fetch(app, release, asset).also { apk ->
+                        refusalFor(context, apk, app)?.let {
+                            apk.delete()
+                            throw UpdateException(it)
+                        }
                     }
-                    ensureActive()
-                    install(context, app, apk)
                 }
-                // The result can arrive before this line does.
-                if (queue.firstOrNull() == app) session = started
+                if (heldBack(app)) return@launch
+                setStage(app, Stage.Installing)
+                // Noted before anything else can report, so that no other session's result is taken for this one's.
+                val id = createSession(context, app, apk)
+                session = id
+                withContext(Dispatchers.IO) { writeSession(context, id, apk) }
+                if (heldBack(app)) return@launch
+                commitSession(context, app, id)
+                committed = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IOException) {
-                Log.w(TAG, "Updating ${app.title} failed", e)
-                work = null
-                finish(app, Stage.Failed(e.message ?: "The update failed."))
+                fail(app, e, e.message ?: "The update failed.")
             } catch (e: SecurityException) {
-                Log.w(TAG, "Android refused the installation", e)
-                work = null
-                finish(app, Stage.Failed("Android refused the installation."))
+                fail(app, e, "Android refused the installation.")
+            } catch (e: IllegalStateException) {
+                fail(app, e, "Android could not install the update.")
             }
         }
+    }
+
+    private fun CoroutineScope.fail(app: SuiteApp, cause: Exception, message: String) {
+        // A cancelled download can still time out much later. It must not touch what runs by then.
+        ensureActive()
+        Log.w(TAG, "Updating ${app.title} failed", cause)
+        abandon()
+        finish(app, Stage.Failed(message))
+    }
+
+    /** The running app is only replaced while its update screen is in front, never behind the user's back. */
+    private fun heldBack(app: SuiteApp): Boolean {
+        if (!isRunning(app) || screenVisible) return false
+        abandon()
+        UpdateNotices.ready(context, app)
+        finish(app, Stage.Ready)
+        return true
     }
 
     /** Downloads the APK, unless it is already there, and checks it against its checksum. */
@@ -272,8 +323,7 @@ class Updater private constructor(private val context: Context) {
 
     internal fun onInstallResult(app: SuiteApp, session: Int, status: Int, confirm: Intent?) {
         // A session that was given up on still reports; that is no longer of interest.
-        if (queue.firstOrNull() != app || (this.session >= 0 && session != this.session)) return
-        this.session = session
+        if (queue.firstOrNull() != app || session != this.session) return
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 confirmation = confirm
@@ -301,6 +351,7 @@ class Updater private constructor(private val context: Context) {
     private fun finish(app: SuiteApp, stage: Stage) {
         queue.remove(app)
         session = -1
+        committed = false
         confirmation = null
         work = null
         setStage(app, stage)
@@ -310,6 +361,7 @@ class Updater private constructor(private val context: Context) {
     private fun abandon() {
         if (session >= 0) runCatching { context.packageManager.packageInstaller.abandonSession(session) }
         session = -1
+        committed = false
         confirmation = null
     }
 
@@ -330,11 +382,11 @@ class Updater private constructor(private val context: Context) {
     /** APKs that have been installed, or overtaken, are of no more use. */
     private fun removeSpentDownloads() {
         val installed = installedVersions()
+        val latest = state.value.latest?.version
         downloads.listFiles()?.forEach { file ->
             val app = SuiteApp.entries.find { file.name.startsWith("${it.title}-") } ?: return@forEach
             val version = Version.parse(file.name.removePrefix("${app.title}-").substringBefore(".apk")) ?: return@forEach
-            val current = installed[app] ?: return@forEach
-            if (version <= current) file.delete()
+            if (isSpent(version, installed[app], latest)) file.delete()
         }
     }
 

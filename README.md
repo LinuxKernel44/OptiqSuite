@@ -97,7 +97,8 @@ Install both APKs from the latest GitHub release once. After that, either app up
 - A download is installed only if its SHA-256 matches the one published with the release and it
   is signed with the same key as the app you are running.
 - The first time, Android asks you to allow the app to install updates, and may ask you to
-  confirm. An app closes while it updates itself.
+  confirm. An app closes while it updates itself, so it only does that while its update screen
+  is open. If you leave the screen during the download, it waits for you to tap Install.
 
 ## Roadmap
 

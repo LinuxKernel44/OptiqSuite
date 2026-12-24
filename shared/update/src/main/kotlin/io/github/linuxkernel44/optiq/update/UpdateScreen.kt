@@ -93,8 +93,10 @@ internal fun UpdateScreen(updater: Updater, onBack: () -> Unit) {
     }
     val apps: @Composable () -> Unit = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SuiteApp.entries.forEach { AppRow(it, state, updater, context) }
-            val outdated = SuiteApp.entries.filter { state.outdated(it) && state.stage(it).canStart }
+            // Nothing more can be started once the running app is being replaced.
+            val closing = SuiteApp.entries.any { it.packageName == context.packageName && state.stage(it) == Stage.Installing }
+            SuiteApp.entries.forEach { AppRow(it, state, updater, context, closing) }
+            val outdated = SuiteApp.entries.filter { !closing && state.outdated(it) && state.stage(it).canStart }
             Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (outdated.size > 1) Pill("Update both", { updater.update(outdated) }, selected = true)
                 Pill(if (state.checking) "Checking" else "Check now", updater::check, enabled = !state.checking)
@@ -162,7 +164,7 @@ internal fun UpdateScreen(updater: Updater, onBack: () -> Unit) {
     }
 }
 
-private val Stage.canStart get() = this == Stage.Idle || this is Stage.Failed
+private val Stage.canStart get() = this == Stage.Idle || this == Stage.Ready || this is Stage.Failed
 
 private fun headline(state: UpdateState): String {
     val version = state.latest?.version
@@ -188,7 +190,7 @@ private fun ago(time: Long): String {
 private fun megabytes(bytes: Long) = String.format(Locale.US, "%.1f MB", bytes / 1_000_000.0)
 
 @Composable
-private fun AppRow(app: SuiteApp, state: UpdateState, updater: Updater, context: Context) {
+private fun AppRow(app: SuiteApp, state: UpdateState, updater: Updater, context: Context, closing: Boolean) {
     val current = state.installed[app]
     val release = state.latest
     val asset = release?.apps?.get(app)
@@ -214,15 +216,16 @@ private fun AppRow(app: SuiteApp, state: UpdateState, updater: Updater, context:
             }
             when (stage) {
                 Stage.Idle, is Stage.Failed -> when {
-                    asset == null -> {}
+                    asset == null || closing -> {}
                     current == null -> Pill("Install", { updater.update(listOf(app)) })
                     state.outdated(app) -> Pill("Update", { updater.update(listOf(app)) }, selected = true)
                 }
                 Stage.NeedsPermission -> Pill("Allow installs", { updater.askPermission(context) }, selected = true)
                 Stage.NeedsConfirmation -> Pill("Confirm", { updater.confirm(context) }, selected = true)
+                Stage.Ready -> Pill("Install", { updater.update(listOf(app)) }, selected = true)
                 else -> {}
             }
-            if (stage != Stage.Idle && stage !is Stage.Failed && stage != Stage.Installing) {
+            if (!stage.canStart && stage != Stage.Installing) {
                 Pill("Cancel", { updater.cancel(app) })
             }
         }
@@ -232,6 +235,7 @@ private fun AppRow(app: SuiteApp, state: UpdateState, updater: Updater, context:
                 Note("Downloading ${(stage.fraction * 100).toInt()}%")
             }
             Stage.Waiting -> Note("Waiting for its turn")
+            Stage.Ready -> Note("Downloaded. ${app.title} closes while it installs.")
             Stage.Installing -> Note(if (running) "Installing. ${app.title} closes when it is done." else "Installing")
             Stage.NeedsPermission -> Note("Android needs your permission for this app to install updates.")
             Stage.NeedsConfirmation -> Note("Android asks you to confirm the installation.")

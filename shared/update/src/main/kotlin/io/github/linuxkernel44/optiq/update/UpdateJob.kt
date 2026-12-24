@@ -66,6 +66,9 @@ internal object UpdateNotices {
     fun available(context: Context, version: Version) =
         show(context, 1, "Optiq Suite $version is available", "Tap to see what changed and update.")
 
+    fun ready(context: Context, app: SuiteApp) =
+        show(context, 2, "${app.title} is ready to update", "Tap to install it. The app closes while it updates.")
+
     fun confirm(context: Context, app: SuiteApp) =
         show(context, 2, "Finish updating ${app.title}", "Android is waiting for you to confirm.")
 

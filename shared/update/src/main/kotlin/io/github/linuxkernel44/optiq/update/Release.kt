@@ -77,6 +77,10 @@ private fun release(json: JSONObject): Release? {
     return Release(version, notes, apps, sums)
 }
 
+/** True for a downloaded [version] that is installed already, or that a newer release has overtaken. */
+fun isSpent(version: Version, installed: Version?, latest: Version?): Boolean =
+    (installed != null && version <= installed) || (latest != null && version < latest)
+
 /** The checksum of [fileName] in a file written by sha256sum. */
 fun checksumIn(sums: String, fileName: String): String? = sums.lineSequence()
     .map { it.trim().split(Regex("\\s+"), limit = 2) }
