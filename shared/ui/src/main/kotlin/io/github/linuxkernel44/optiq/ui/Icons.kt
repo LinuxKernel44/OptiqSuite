@@ -50,6 +50,7 @@ object OptiqIcons {
     val Camera = stroke("camera", "M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.500 3.500 0 1 0 0.010 0")
     val Chevron = stroke("chevron", "M9 5l7 7l-7 7")
     val More = stroke("more", "M5 11a1 1 0 1 0 0.010 0M12 11a1 1 0 1 0 0.010 0M19 11a1 1 0 1 0 0.010 0")
+    val Download = stroke("download", "M12 4v11M7 11l5 5l5-5M5 20h14")
     val Scope = stroke("scope", "M3 20h18M4 16l3-7l3 4l4-10l3 8l3-3")
     val Muted = stroke("muted", "M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6")
 }

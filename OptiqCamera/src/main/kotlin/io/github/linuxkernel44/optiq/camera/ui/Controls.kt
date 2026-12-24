@@ -108,6 +108,9 @@ fun BoxScope.CameraControls(
     onToggleLevel: () -> Unit,
     onCycleTimer: () -> Unit,
     onReport: () -> Unit,
+    /** The version there is to update to, if any. */
+    newVersion: String?,
+    onUpdates: () -> Unit,
     onShutter: () -> Unit,
     onOpenEditor: () -> Unit,
     onOpenLibrary: () -> Unit,
@@ -168,7 +171,11 @@ fun BoxScope.CameraControls(
         ToolButton(OptiqIcons.Sliders, "Pro controls", onTogglePro, selected = pro, rotation = turn)
     }
     val more: @Composable () -> Unit = {
-        ToolButton(OptiqIcons.More, "More options", { menu = !menu }, selected = menu, rotation = turn)
+        Box(contentAlignment = Alignment.TopEnd) {
+            val label = if (newVersion == null) "More options" else "More options, update available"
+            ToolButton(OptiqIcons.More, label, { menu = !menu }, selected = menu, rotation = turn)
+            if (newVersion != null) Box(Modifier.padding(8.dp).size(7.dp).clip(CircleShape).background(OptiqColors.Accent))
+        }
     }
 
     val lenses = state.lenses.filter { it.front == (state.lens?.front == true) }
@@ -393,6 +400,10 @@ fun BoxScope.CameraControls(
         ) {
             SwitchRow("Thirds grid", showGrid, onToggleGrid, backdrop)
             SwitchRow("Level", showLevel, onToggleLevel, backdrop)
+            MenuEntry(if (newVersion == null) "Updates" else "Update to $newVersion") {
+                menu = false
+                onUpdates()
+            }
             MenuEntry("Device report") {
                 menu = false
                 onReport()

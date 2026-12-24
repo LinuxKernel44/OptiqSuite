@@ -82,7 +82,22 @@ Both apps have dedicated portrait and landscape layouts.
 - Star ratings are kept inside OptiqEditor and are lost if it is uninstalled.
 - To see camera shots in the library, OptiqEditor asks for access to photos and videos.
 - The AI can be wrong. A small model sometimes names a scene badly or misses part of a request.
-- Internet access is used only to download models you ask for.
+- Internet access is used to look for new versions on GitHub (which you can turn off) and to
+  download updates and the AI models you ask for.
+
+## Updates
+
+Install both APKs from the latest GitHub release once. After that, either app updates both:
+
+- It looks for a new release when it opens, at most twice a day, and marks the update button
+  (OptiqEditor) or the "More options" button (OptiqCamera). Both the check and an optional daily
+  notification are switches on the update screen.
+- The update screen shows what changed, downloads with progress (an interrupted download carries
+  on where it stopped) and can also install the app of the suite you do not have yet.
+- A download is installed only if its SHA-256 matches the one published with the release and it
+  is signed with the same key as the app you are running.
+- The first time, Android asks you to allow the app to install updates, and may ask you to
+  confirm. An app closes while it updates itself.
 
 ## Roadmap
 

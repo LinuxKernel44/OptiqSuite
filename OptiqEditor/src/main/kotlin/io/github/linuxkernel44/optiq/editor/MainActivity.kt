@@ -14,6 +14,7 @@ import io.github.linuxkernel44.optiq.editor.ai.ModelJob
 import io.github.linuxkernel44.optiq.editor.ui.Document
 import io.github.linuxkernel44.optiq.editor.ui.EditorApp
 import io.github.linuxkernel44.optiq.ui.OptiqTheme
+import io.github.linuxkernel44.optiq.update.Updater
 
 class MainActivity : ComponentActivity() {
 
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge(statusBarStyle = transparent, navigationBarStyle = transparent)
         // In case a download finished without the app hearing of it, after a force stop for instance.
         if (savedInstanceState == null && ModelDownloads(this).anyPending()) ModelJob.schedule(this, 0)
+        if (savedInstanceState == null) Updater.of(this).onAppStart()
         val incoming = documentFrom(intent)
         val openLibrary = intent.action == SuiteLink.ACTION_LIBRARY
         val openModels = intent.action == SuiteLink.ACTION_MODELS

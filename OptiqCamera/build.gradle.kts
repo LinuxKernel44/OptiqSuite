@@ -17,8 +17,8 @@ android {
         applicationId = "io.github.linuxkernel44.optiqcamera"
         minSdk = 31
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.3.3"
+        versionCode = 9
+        versionName = "0.3.4"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         androidResources.localeFilters += "en"
     }
@@ -51,6 +51,7 @@ android {
 dependencies {
     implementation(project(":shared:ui"))
     implementation(project(":shared:common"))
+    implementation(project(":shared:update"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

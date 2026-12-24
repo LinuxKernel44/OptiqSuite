@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
@@ -62,6 +63,10 @@ import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.widthIn
 import io.github.linuxkernel44.optiq.ui.Pill
 import io.github.linuxkernel44.optiq.ui.ToolButton
+import io.github.linuxkernel44.optiq.update.UpdateActivity
+import io.github.linuxkernel44.optiq.update.Updater
+import androidx.compose.foundation.shape.CircleShape
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private data class Export(val uri: Uri, val video: Boolean, val added: Long)
 
@@ -85,9 +90,17 @@ fun HomeScreen(onOpen: (Document) -> Unit, onLibrary: () -> Unit, onModels: () -
         value = withContext(Dispatchers.IO) { ownExports(context) }
     }
 
+    val updates by remember { Updater.of(context) }.state.collectAsStateWithLifecycle()
+    val newVersion = updates.available
+
     val header: @Composable () -> Unit = {
         Row(Modifier.padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("OptiqEditor", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            Box(contentAlignment = Alignment.TopEnd) {
+                val label = if (newVersion == null) "Updates" else "Update available"
+                ToolButton(OptiqIcons.Download, label, { UpdateActivity.open(context) })
+                if (newVersion != null) Box(Modifier.padding(8.dp).size(7.dp).clip(CircleShape).background(OptiqColors.Accent))
+            }
             ToolButton(OptiqIcons.Sparkle, "AI models", onModels)
             ToolButton(OptiqIcons.Camera, "Open OptiqCamera", {
                 if (!SuiteLink.openCamera(context)) Toast.makeText(context, "OptiqCamera is not installed", Toast.LENGTH_LONG).show()
@@ -95,6 +108,9 @@ fun HomeScreen(onOpen: (Document) -> Unit, onLibrary: () -> Unit, onModels: () -
         }
     }
     val actions: @Composable () -> Unit = {
+        if (newVersion != null) {
+            Pill("Version $newVersion is available", { UpdateActivity.open(context) }, Modifier.fillMaxWidth(), selected = true, icon = OptiqIcons.Download)
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OpenTile("Photo", "Open a photo", OptiqIcons.Photo, Color.White, OptiqColors.Black, Modifier.weight(1f)) {
                 photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))

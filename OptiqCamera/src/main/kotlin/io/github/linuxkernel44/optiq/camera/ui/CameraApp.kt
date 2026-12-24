@@ -48,6 +48,8 @@ import io.github.linuxkernel44.optiq.camera.engine.DeviceReport
 import io.github.linuxkernel44.optiq.common.SuiteLink
 import io.github.linuxkernel44.optiq.ui.OptiqColors
 import io.github.linuxkernel44.optiq.ui.Pill
+import io.github.linuxkernel44.optiq.update.UpdateActivity
+import io.github.linuxkernel44.optiq.update.Updater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -138,6 +140,15 @@ private fun CameraScreen(model: CameraViewModel) {
     var showReport by remember { mutableStateOf(false) }
     var viewfinder by remember { mutableStateOf<PreviewView?>(null) }
     val aiState by model.ai.state.collectAsStateWithLifecycle()
+    val updater = remember { Updater.of(context) }
+    val updateState by updater.state.collectAsStateWithLifecycle()
+    val newVersion = updateState.available
+    // Said once for each version; the menu keeps a mark after that.
+    LaunchedEffect(newVersion) {
+        if (newVersion != null && updater.announce(newVersion, "camera")) {
+            Toast.makeText(context, "Version $newVersion is available under More options", Toast.LENGTH_LONG).show()
+        }
+    }
     // Settings asked for out loud are applied as soon as they are understood.
     LaunchedEffect(aiState.spoken) {
         aiState.spoken?.let { spoken ->
@@ -239,6 +250,8 @@ private fun CameraScreen(model: CameraViewModel) {
             onToggleLevel = { showLevel = !showLevel },
             onCycleTimer = { timerSeconds = when (timerSeconds) { 0 -> 3; 3 -> 10; else -> 0 } },
             onReport = { showReport = true },
+            newVersion = newVersion?.toString(),
+            onUpdates = { UpdateActivity.open(context) },
             onShutter = shutter,
             onOpenEditor = openEditor,
             onOpenLibrary = {

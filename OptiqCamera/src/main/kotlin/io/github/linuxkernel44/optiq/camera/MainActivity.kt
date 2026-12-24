@@ -12,6 +12,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.github.linuxkernel44.optiq.camera.ui.CameraApp
 import io.github.linuxkernel44.optiq.ui.OptiqTheme
+import io.github.linuxkernel44.optiq.update.Updater
 
 class MainActivity : ComponentActivity() {
 
@@ -25,6 +26,7 @@ class MainActivity : ComponentActivity() {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         setContent { OptiqTheme { CameraApp(model) } }
+        if (savedInstanceState == null) Updater.of(this).onAppStart()
     }
 
     override fun onStart() {
